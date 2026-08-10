@@ -144,7 +144,7 @@ scripts/
 `src/lib/telegram.ts` — Sends product photo + HTML caption (title, offer price, MRP strikethrough, savings %, inline keyboard button) to the configured Telegram channel on product creation.
 
 ### Threads (Meta)
-`src/lib/threads.ts` — Posts product image → fallback to text with structured caption (✅ offer price, ❌ MRP, 🔥 savings, hashtags) to Threads via Meta Graph API v1.0.
+`src/lib/threads.ts` — Posts product image → fallback to text with structured caption (✅ offer price, ❌ MRP, 🔥 savings, hashtags) to Threads via Meta Graph API v1.0. The caption uses the **affiliate URL** (falls back to the Amazon URL, then the site product page) so the Threads audience clicks straight through to the affiliate link.
 
 ### Background Notifications
 Product creation triggers Telegram + Threads via `cfContext.waitUntil()` — the HTTP response returns instantly while notifications run in background.
@@ -183,7 +183,7 @@ The official **SoftBuyDeals Android admin app** lets you add and edit products r
   - JSON-mode login (`POST /api/login` with `Accept: application/json` → 200 + `Set-Cookie`)
   - CSRF-guarded writes via `GET /api/csrf` (session-guarded)
   - Accepts JSON bodies (not just form-data) on all write endpoints
-- **Features**: session auth (24h HMAC cookie), product add/edit with price normalization (₹ auto-prepend), image URL fields (up to 3), coupon, rating, category, AI description/review generation
+- **Features**: session auth (24h HMAC cookie, auto-logout after 24h), product add/edit with price normalization (₹ auto-prepend, trailing `.00` stripped), image URL fields (up to 3), coupon, rating, category, AI description/review generation, product count badge, in-app Amazon browser that keeps all navigation inside the app
 - **Splash**: website-themed (indigo `#4f46e5`) SBD rounded-square logo + "SoftBuyDeals"
 - **Companion repo**: https://github.com/mangeshghodke/SoftBuyDeals-App
 

@@ -40,7 +40,7 @@ Amazon Associates deals site. Live at https://softbuydeals.in. SSR via Cloudflar
 
 ## External integrations
 - Telegram notify on product create (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNEL_ID`)
-- Threads post on create (`THREADS_ACCESS_TOKEN`, `THREADS_USER_ID`) — text-only (API can't post image+text in one request); caption capped at 500 chars by truncating the title line
+- Threads post on create (`THREADS_ACCESS_TOKEN`, `THREADS_USER_ID`) — text-only (API can't post image+text in one request); caption capped at 500 chars by truncating the title line. The caption link uses the **affiliate URL** (`affiliateUrl`, falls back to `amazonUrl`, then the site product page) so clicks go to the affiliate link, not softbuydeals.in
 - Contact form via Resend from support@softbuydeals.in
 - AI: `@cf/zai-org/glm-4.7-flash` model
 
