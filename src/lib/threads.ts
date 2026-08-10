@@ -141,38 +141,26 @@ export async function postThread(
   const token = db ? await resolveToken(accessToken, db) : accessToken;
   const text = buildCaption(product);
 
-  async function tryPost(mediaType: 'TEXT' | 'IMAGE', imageUrl?: string): Promise<{ ok: boolean; error?: string }> {
-    const params: Record<string, string> = { media_type: mediaType, text };
-    if (imageUrl) params.image_url = imageUrl;
-
-    const createRes = await apiFetch(`${userId}/threads`, params, token);
-    if (!createRes.ok) {
-      const err = await createRes.text();
-      return { ok: false, error: `create container (${mediaType}): ${err}` };
-    }
-
-    const { id: creationId } = await createRes.json() as { id: string };
-
-    const publishRes = await apiFetch(
-      `${userId}/threads_publish`,
-      { creation_id: creationId },
-      token,
-    );
-
-    if (!publishRes.ok) {
-      const err = await publishRes.text();
-      return { ok: false, error: `publish (${mediaType}): ${err}` };
-    }
-
-    console.log(`Threads: posted ${creationId} (${mediaType})`);
-    return { ok: true };
+  const params: Record<string, string> = { media_type: 'TEXT', text };
+  const createRes = await apiFetch(`${userId}/threads`, params, token);
+  if (!createRes.ok) {
+    const err = await createRes.text();
+    return { ok: false, error: `create container (TEXT): ${err}` };
   }
 
-  if (product.imageUrl?.startsWith('http')) {
-    const result = await tryPost('IMAGE', product.imageUrl);
-    if (result.ok) return result;
-    console.error('Threads: IMAGE attempt failed, falling back to TEXT:', result.error);
+  const { id: creationId } = await createRes.json() as { id: string };
+
+  const publishRes = await apiFetch(
+    `${userId}/threads_publish`,
+    { creation_id: creationId },
+    token,
+  );
+
+  if (!publishRes.ok) {
+    const err = await publishRes.text();
+    return { ok: false, error: `publish (TEXT): ${err}` };
   }
 
-  return tryPost('TEXT');
+  console.log(`Threads: posted ${creationId} (TEXT)`);
+  return { ok: true };
 }
