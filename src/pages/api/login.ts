@@ -9,6 +9,11 @@ const RATE_LIMIT_MAX = 5;
 const ACCOUNT_LOCKOUT_MAX = 10;
 const ACCOUNT_LOCKOUT_DURATION = 30 * 60 * 1000;
 
+// Scrypt hash of a known-invalid password. Used when the email doesn't match
+// the real admin so scrypt still runs (equal-timing), preventing attackers
+// from enumerating the admin email via response-time side channel.
+const DUMMY_ADMIN_PASSWORD_HASH = 'scrypt:dummy-salt-000000000000:58e5a121753c29454fc1fad4fd1a728d53db408b27238aa71a989e093c5dcae7dfb21506ec80d7feb363559998609c6d83ba711c55e52328d18e4ce8f2dfe79e';
+
 function verifyPassword(password: string, hashEnv: string): boolean {
   const parts = hashEnv.split(':');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
@@ -57,16 +62,6 @@ export const POST: APIRoute = async ({ request, cookies, redirect, clientAddress
     return redirect('/admin/login/?error=Email and password are required');
   }
 
-  const { locked: accountLocked } = await getAccountLockout(db, email);
-  if (accountLocked) {
-    if (isJson) {
-      return new Response(JSON.stringify({ error: 'Account temporarily locked. Try again later.' }), {
-        status: 403, headers: { 'Content-Type': 'application/json' }
-      });
-    }
-    return redirect('/admin/login/?error=Account temporarily locked. Try again later.');
-  }
-
   const adminEmail = env.ADMIN_EMAIL as string;
   const adminPasswordHash = env.ADMIN_PASSWORD_HASH as string;
   const secret = env.SESSION_SECRET as string;
@@ -81,10 +76,30 @@ export const POST: APIRoute = async ({ request, cookies, redirect, clientAddress
     return redirect('/admin/login/?error=Server configuration error');
   }
 
-  const isInvalid = email !== adminEmail || !verifyPassword(password, adminPasswordHash);
+  const isKnownEmail = email === adminEmail;
+
+  const { locked: accountLocked } = isKnownEmail
+    ? await getAccountLockout(db, email)
+    : { locked: false };
+  if (accountLocked) {
+    if (isJson) {
+      return new Response(JSON.stringify({ error: 'Account temporarily locked. Try again later.' }), {
+        status: 403, headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return redirect('/admin/login/?error=Account temporarily locked. Try again later.');
+  }
+
+  // Unknown emails run scrypt against a dummy hash so timing stays uniform
+  // (no way to tell which email is the admin). Only the real admin email is
+  // tracked for account lockout, so bogus emails can't fill the DB.
+  const hashToCheck = isKnownEmail ? adminPasswordHash : DUMMY_ADMIN_PASSWORD_HASH;
+  const isInvalid = !isKnownEmail || !verifyPassword(password, hashToCheck);
 
   if (isInvalid) {
-    await recordFailedAttempt(db, email, ACCOUNT_LOCKOUT_MAX, ACCOUNT_LOCKOUT_DURATION);
+    if (isKnownEmail) {
+      await recordFailedAttempt(db, email, ACCOUNT_LOCKOUT_MAX, ACCOUNT_LOCKOUT_DURATION);
+    }
     if (isJson) {
       return new Response(JSON.stringify({ error: 'Invalid credentials' }), {
         status: 401, headers: { 'Content-Type': 'application/json' }
