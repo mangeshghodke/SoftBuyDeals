@@ -8,7 +8,10 @@ Amazon Associates deals site. Live at https://softbuydeals.in. SSR via Cloudflar
 - Pushing to `main` IS the deployment. `gh` CLI is NOT installed; repo creation must be done via UI or API, not `gh`.
 
 ## Build / deploy commands
-- `export CLOUDFLARE_API_TOKEN='<token from shell history / 1Password — NOT committed to git>'` (full Workers perms, NO DNS perms; account `3af8394cb765e3dee53628b27a334257`, zone softbuydeals.in `d2819ee3ce34803b9c192e420f95e961`)
+- **Secrets live in `.env.production` (gitignored), NOT committed.** Keys: `ADMIN_EMAIL`, `ADMIN_PASSWORD_HASH` (scrypt), `SESSION_SECRET`, `CLOUDFLARE_API_TOKEN`, `THREADS_ACCESS_TOKEN`, `THREADS_USER_ID`. Load them with `export $(grep -E '^[A-Z_]+=' .env.production)`.
+- `CLOUDFLARE_API_TOKEN` = user's API token (full Workers + D1 + AI perms, NO DNS perms; account `3af8394cb765e3dee53628b27a334257`, zone softbuydeals.in `d2819ee3ce34803b9c192e420f95e961`). Verified working end-to-end (reads + `wrangler deploy`).
+- `THREADS_ACCESS_TOKEN` also stored in D1 `settings` table (key `threads_access_token`, w/ `threads_token_updated`); the worker's `resolveToken()` prefers the D1 copy and auto-refreshes it when >30 days old. Worker secrets (Telegram/Resend/CRON) are write-only via Cloudflare API — values NOT retrievable, keep them in 1Password.
+- D1 rapid-fire access via `curl` with `CLOUDFLARE_API_TOKEN` (DB id `d202ba02-c82a-4acb-b412-1cb39382d8b9`), e.g. `POST /accounts/$ACC/d1/database/$DBID/query` with `{"sql":"..."}`. Useful for inspecting/clearing `rate_limits` (login lockouts) and `settings`.
 - `export NVM_DIR="$HOME/.var/app/com.vscodium.codium/config/nvm" && . "$NVM_DIR/nvm.sh" && nvm use 22`
 - Build check: `npm run build`
 - Deploy: `git add ... && git commit -m "..." && git push origin main` (Workers deploy takes ~50-70s to fully propagate; edge responses can be stale briefly after a push)
@@ -26,7 +29,9 @@ Amazon Associates deals site. Live at https://softbuydeals.in. SSR via Cloudflar
 - `src/pages/guides/[category].astro`: guide page, 301-canonicalization, seoMeta
 - `src/pages/products/[id].astro`: canonical product page (Product schema, review, coupon, related)
 - `src/pages/api/products.ts`: full JSON API — GET (all/single via `?id=`), POST (create or update-if-`id` present), PUT (update), DELETE (`?id=` + `x-csrf-token` header). Returns JSON when `Accept: application/json`. Writes fire Telegram + Threads via `ctx.waitUntil`.
-- `src/pages/api/login.ts`: login with JSON mode (`Accept: application/json` → JSON response + Set-Cookie), plus HTML redirect mode for forms
+- `src/pages/api/login.ts`: login with JSON mode (`Accept: application/json` → JSON response + Set-Cookie), plus HTML redirect mode for forms. Hardened: dummy-hash equal-timing for unknown emails, only real admin email tracked for lockout.
+- `src/lib/rate-limit.ts`: rate_limits D1 table (IP + account lockout keys), threshold-based lockout
+- `src/lib/threads.ts`: `postThread()` — TEXT-only builds caption, resolves/refreshes token from D1
 - `src/pages/api/csrf.ts`: GET endpoint returning `{csrfToken}` (session-guarded) — used by the mobile app
 - `src/pages/api/generate-description.ts`, `generate-review.ts`: AI copy generation (session + CSRF guarded)
 - `src/lib/session.ts`: session cookie (HMAC, 24h TTL) + CSRF tokens
@@ -36,7 +41,7 @@ Amazon Associates deals site. Live at https://softbuydeals.in. SSR via Cloudflar
 ## Admin
 - Session cookie auth (24h), CSRF token required on all writes (`_csrf` form field or `x-csrf-token` header)
 - Admin fields: title (required), price (₹), originalPrice (₹), coupon, rating (0-5), category (text), imageUrl/imageUrl2/imageUrl3 (up to 3 URLs), amazonUrl, affiliateUrl, description, review
-- Login: email/password (`ADMIN_EMAIL`/`ADMIN_PASSWORD_HASH` scrypt), rate-limited (5/15min per IP, 10-strike 30min account lockout)
+- Login: email/password (`ADMIN_EMAIL`/`ADMIN_PASSWORD_HASH` scrypt), rate-limited (5/15min per IP, 10-strike 30min account lockout). Hardened: only the real admin email is tracked for lockout (bogus emails get a dummy scrypt hash, equal-timing — no email enumeration via timing/DB rows). Lockout triggers ONLY at 10 failures, not on a single failed attempt.
 
 ## External integrations
 - Telegram notify on product create (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNEL_ID`)
