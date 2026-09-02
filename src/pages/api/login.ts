@@ -79,7 +79,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect, clientAddress
   const isKnownEmail = email === adminEmail;
 
   const { locked: accountLocked } = isKnownEmail
-    ? await getAccountLockout(db, email)
+    ? await getAccountLockout(db, email, ACCOUNT_LOCKOUT_MAX)
     : { locked: false };
   if (accountLocked) {
     if (isJson) {

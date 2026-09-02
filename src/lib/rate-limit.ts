@@ -43,7 +43,8 @@ export async function checkRateLimit(
 
 export async function getAccountLockout(
   db: any,
-  email: string
+  email: string,
+  lockoutThreshold: number
 ): Promise<{ locked: boolean; count: number }> {
   await ensureTable(db);
 
@@ -54,7 +55,7 @@ export async function getAccountLockout(
     return { locked: false, count: 0 };
   }
 
-  return { locked: true, count: row.count };
+  return { locked: row.count >= lockoutThreshold, count: row.count };
 }
 
 export async function recordFailedAttempt(
