@@ -1,0 +1,113 @@
+import { describe, expect, test } from 'vitest';
+import type { Product } from '../../../src/lib/db';
+import { createAgentTools } from '../../../src/lib/agent/tools';
+
+function product(over: Partial<Product> & { id: string; title: string }): Product {
+  return {
+    price: '', originalPrice: '', imageUrl: '', amazonUrl: '', affiliateUrl: '',
+    description: '', rating: '', category: 'Electronics', coupon: '', review: '',
+    createdAt: '2026-12-16T00:00:00.000Z', imageUrl2: '', imageUrl3: '',
+    ...over,
+  };
+}
+
+/**
+ * Fake D1 implementing just what createAgentTools + db.ts ensureTable use.
+ * prepare() returns real-D1-shaped statement (bind/first/all/run); list and
+ * by-id queries are handled, anything else throws so a stray SQL fails loudly.
+ */
+function fakeDb(products: Product[]) {
+  const rows = new Map(products.map((p) => [p.id, p]));
+  const isList = (sql: string) => sql.includes('ORDER BY createdAt DESC');
+  const isById = (sql: string) => sql.includes('WHERE id = ?');
+  const stmt = (sql: string, bound: unknown[] = []) => ({
+    bind(...args: unknown[]) { return stmt(sql, args); },
+    async first() {
+      if (isById(sql)) return rows.get(bound[0] as string) ?? null;
+      throw new Error(`unexpected first(): ${sql}`);
+    },
+    async all() {
+      if (isList(sql)) return { results: [...rows.values()] };
+      throw new Error(`unexpected all(): ${sql}`);
+    },
+    async run() {
+      if (/CREATE TABLE|ALTER TABLE/.test(sql)) return { success: true };
+      throw new Error(`unexpected run(): ${sql}`);
+    },
+  });
+  return { prepare: (sql: string) => stmt(sql) };
+}
+
+const catalog: Product[] = [
+  product({ id: 'h1001', title: 'Wireless Over-Ear Headphones Bass', price: '₹ 2,499', rating: '4.5 out of 5.0', category: 'Electronics', affiliateUrl: 'https://a.in/dp/H1?tag=sbd' }),
+  product({ id: 'h1002', title: 'Studio Monitor Headphones Wired', price: '₹ 1,499', rating: '4.7 out of 5.0', category: 'Electronics', affiliateUrl: 'https://a.in/dp/H2?tag=sbd' }),
+  product({ id: 'h1003', title: 'Noise Cancelling Headphones Premium', price: '₹ 4,499', rating: '4.9 out of 5.0', category: 'Electronics' }),
+  product({ id: 'k2001', title: 'Air Fryer 5L Digital', price: '₹ 5,999', rating: '4.3 out of 5.0', category: 'Home & Kitchen' }),
+  product({ id: 'k2002', title: 'Electric Kettle 1.5L', price: '₹ 899', rating: '4.1 out of 5.0', category: 'Home & Kitchen ' }),
+  product({ id: 'n3001', title: 'Cotton Socks 6 Pairs', price: '₹ 299', rating: '3.8 out of 5.0', category: 'Apparel' }),
+  product({ id: 'n3002', title: 'Running Shoes Mesh', price: '₹ 1,299', rating: '4.0 out of 5.0', category: 'Apparel' }),
+  product({ id: 'n3003', title: 'Bluetooth Speaker Portable', price: '₹ 1,799', rating: '4.2 out of 5.0', category: 'Speakers' }),
+];
+
+describe('createAgentTools', () => {
+  test('searchProducts matches title keywords and caps at 6', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    const results = await tools.searchProducts({ query: 'headphones' });
+
+    expect(results.length).toBe(3);
+    expect(results.every((p) => p.title.toLowerCase().includes('headphones'))).toBe(true);
+    expect(results.length).toBeLessThanOrEqual(6);
+  });
+
+  test('searchProducts filters by category (case/space-insensitive) and budget', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+
+    const byCategory = await tools.searchProducts({ category: 'electronics' });
+    expect(byCategory.map((p) => p.id).sort()).toEqual(['h1001', 'h1002', 'h1003']);
+
+    const byBudget = await tools.searchProducts({ category: 'electronics', maxBudget: 2500 });
+    expect(byBudget.map((p) => p.id).sort()).toEqual(['h1001', 'h1002']);
+  });
+
+  test('searchProducts ranks by rating within results', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    const results = await tools.searchProducts({ query: 'headphones' });
+    expect(results.map((p) => p.rating)).toEqual(['4.9 out of 5.0', '4.7 out of 5.0', '4.5 out of 5.0']);
+  });
+
+  test('searchProducts returns empty array when nothing matches', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    expect(await tools.searchProducts({ query: 'zzzznomatch' })).toEqual([]);
+  });
+
+  test('getProductDetails returns public shape for an existing id', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    const p = await tools.getProductDetails('h1001');
+    expect(p?.id).toBe('h1001');
+    expect(p?.affiliateUrl).toBe('https://a.in/dp/H1?tag=sbd');
+  });
+
+  test('getProductDetails resolves null for a missing id', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    expect(await tools.getProductDetails('does-not-exist')).toBeNull();
+  });
+
+  test('compareProducts returns public products in requested order, deduped', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    const results = await tools.compareProducts(['h1003', 'h1002', 'h1003', 'missing']);
+
+    expect(results.map((p) => p.id)).toEqual(['h1003', 'h1002']);
+    expect(results.every((p) => !('price' in p))).toBe(true);
+  });
+
+  test('no tool output ever contains prices', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    const search = await tools.searchProducts({ query: 'headphones' });
+    const detail = await tools.getProductDetails('h1001');
+    const compare = await tools.compareProducts(['h1001', 'h1002']);
+    for (const p of [...search, detail ?? [], ...compare]) {
+      expect(p).not.toHaveProperty('price');
+      expect(p).not.toHaveProperty('originalPrice');
+    }
+  });
+});
