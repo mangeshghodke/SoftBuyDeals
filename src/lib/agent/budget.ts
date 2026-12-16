@@ -2,11 +2,12 @@ import { checkRateLimit } from '../rate-limit';
 import type { D1Like } from './tools';
 
 /**
- * The Groq free account's limits (~30 req/min, ~1k/day) are shared by every
- * visitor, so per-IP throttles can't protect them. One chat turn costs 2
- * calls (router + answer); this global daily cap is the real quota guard.
+ * The Groq free account's limits are shared by every visitor, so per-IP limits
+ * aren't enough. One chat turn costs 2 calls (router + answer). The free tier's
+ * real per-model ceiling is ~100 requests/day — the cap stays safely under it
+ * so visitors see the graceful resting message instead of provider 429s.
  */
-export const GROQ_DAILY_CAP = 800;
+export const GROQ_DAILY_CAP = 150;
 
 let _dailyTableEnsured = false;
 
@@ -58,4 +59,26 @@ export async function consumeGroqBudget(
 /** Per-session anti-runaway throttle: 10 messages/minute per thread. */
 export async function checkSessionThrottle(db: D1Like, threadId: string): Promise<boolean> {
   return checkRateLimit(db, `agent:throttle:${threadId}`, 10, 60_000);
+}
+
+/**
+ * Per-IP daily cap — the guard that actually matters. A client that omits its
+ * cookie gets a fresh thread (and a fresh throttle key) on every request, so
+ * thread-level throttles can't stop a cookie-less drain of the shared budget.
+ * Keyed on IP, resets every 24h window via checkRateLimit's windowing.
+ */
+export const IP_DAILY_CAP = 25;
+
+export async function checkIpDaily(db: D1Like, ip: string): Promise<boolean> {
+  return !(await checkRateLimit(db, `agent:ipday:${ip}`, IP_DAILY_CAP, 24 * 60 * 60 * 1000));
+}
+
+/** Returns reserved slots when a turn fails before spending them. */
+export async function releaseGroqBudget(db: D1Like, n = 1): Promise<void> {
+  await ensureDailyTable(db);
+  const day = new Date().toISOString().slice(0, 10);
+  await db
+    .prepare('UPDATE agent_groq_daily SET count = CASE WHEN count >= ? THEN count - ? ELSE 0 END WHERE day = ?')
+    .bind(n, n, day)
+    .run();
 }

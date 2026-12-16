@@ -1,5 +1,13 @@
 import { describe, expect, test, beforeEach } from 'vitest';
-import { checkGroqBudget, consumeGroqBudget, checkSessionThrottle, GROQ_DAILY_CAP } from '../../../src/lib/agent/budget';
+import {
+  checkGroqBudget,
+  consumeGroqBudget,
+  releaseGroqBudget,
+  checkSessionThrottle,
+  checkIpDaily,
+  IP_DAILY_CAP,
+  GROQ_DAILY_CAP,
+} from '../../../src/lib/agent/budget';
 
 /**
  * Fake D1 for the agent_groq_daily counter + the rate_limits table the shared
@@ -28,6 +36,12 @@ function fakeDb() {
             const count = daily.get(day as string) ?? 0;
             if (count >= (cap as number)) return { changes: 0 }; // cap race: no row matched
             daily.set(day as string, count + 1);
+            return { changes: 1 };
+          }
+          if (/^UPDATE agent_groq_daily SET count = CASE WHEN count >=\s*\?/.test(norm)) {
+            const [n, , day] = args;
+            const count = daily.get(day as string) ?? 0;
+            daily.set(day as string, count > (n as number) ? count - (n as number) : 0);
             return { changes: 1 };
           }
           if (/^(INSERT OR REPLACE INTO|INSERT INTO) rate_limits/.test(norm)) {
@@ -125,5 +139,35 @@ describe('session throttle', () => {
     expect(await checkSessionThrottle(db, 't1')).toBe(true);
     // a different session is unaffected
     expect(await checkSessionThrottle(db, 't2')).toBe(false);
+  });
+});
+
+describe('per-IP daily quota', () => {
+  test('blocks a cookie-less drain after the per-IP daily cap', async () => {
+    const { db } = fakeDb();
+    for (let i = 0; i < IP_DAILY_CAP; i++) {
+      expect(await checkIpDaily(db, '1.2.3.4')).toBe(true);
+    }
+    // next request from a client that just omits its cookie is blocked
+    expect(await checkIpDaily(db, '1.2.3.4')).toBe(false);
+    // a different IP still works
+    expect(await checkIpDaily(db, '5.6.7.8')).toBe(true);
+  });
+});
+
+describe('budget release', () => {
+  test('releaseGroqBudget gives reserved slots back', async () => {
+    const { db } = fakeDb();
+    await consumeGroqBudget(db, 2);
+    expect((await checkGroqBudget(db)).remaining).toBe(GROQ_DAILY_CAP - 2);
+    await releaseGroqBudget(db, 2);
+    expect((await checkGroqBudget(db)).remaining).toBe(GROQ_DAILY_CAP);
+  });
+
+  test('release cannot push the counter below zero', async () => {
+    const { db } = fakeDb();
+    await releaseGroqBudget(db, 5);
+    const status = await checkGroqBudget(db);
+    expect(status.remaining).toBe(GROQ_DAILY_CAP);
   });
 });

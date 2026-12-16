@@ -26,9 +26,11 @@ test('sending a message streams a reply and renders product cards without prices
   // the user's message appears as a bubble
   await expect(page.getByText('recommend headphones')).toBeVisible();
 
-  // an assistant bubble with actual streamed content arrives
-  const assistantBubble = page.locator('#agent-messages > div').last();
-  await expect(assistantBubble).toContainText(/\w/, { timeout: 15_000 });
+  // product cards render from the structured state payload, each with a
+  // working link (affiliate URL — stub mode uses the live catalog)
+  const cards = page.locator('#agent-messages a[href*="/dp/"], #agent-messages a[href^="/products/"]');
+  await expect(cards.first()).toBeVisible({ timeout: 15_000 });
+  expect(await cards.count()).toBeGreaterThanOrEqual(1);
 
   // no price symbol leaks into the page (public chat must never show prices)
   await expect(page.locator('body')).not.toContainText('₹');

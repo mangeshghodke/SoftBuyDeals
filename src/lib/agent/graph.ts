@@ -76,29 +76,29 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
       category: args.category,
       maxBudget: typeof args.maxBudget === 'number' ? args.maxBudget : undefined,
     });
-    return {
-      messages: [new HumanMessage({ content: `TOOL_RESULT search_products: ${JSON.stringify(products)}` })],
-      products,
-    };
+    return { products };
   }
 
   async function compare(state: typeof AgentState.State) {
     const args = (state.args ?? {}) as RouterArgs;
-    const products = await tools.compareProducts(args.ids ?? []);
-    return {
-      messages: [new HumanMessage({ content: `TOOL_RESULT compare_products: ${JSON.stringify(products)}` })],
-      products,
-    };
+    // On a first turn the router can't know ids — resolve them via search.
+    let ids = args.ids ?? [];
+    if (ids.length === 0 && args.query) {
+      const matches = await tools.searchProducts({ query: args.query });
+      ids = matches.map((p) => p.id);
+    }
+    const products = await tools.compareProducts(ids);
+    return { products };
   }
 
   async function productDetail(state: typeof AgentState.State) {
     const args = (state.args ?? {}) as RouterArgs;
-    const first = args.ids?.[0];
-    const product = first ? await tools.getProductDetails(first) : null;
-    return {
-      messages: [new HumanMessage({ content: `TOOL_RESULT get_product_details: ${JSON.stringify(product)}` })],
-      products: product ? [product] : [],
-    };
+    const id = args.ids?.[0];
+    // Fall back to the best search match when no id was extracted.
+    const product = id
+      ? await tools.getProductDetails(id)
+      : (await tools.searchProducts({ query: args.query }))[0] ?? null;
+    return { products: product ? [product] : [] };
   }
 
   async function smalltalk(_state: typeof AgentState.State) {
@@ -107,9 +107,16 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
 
   async function answer(state: typeof AgentState.State) {
     let content = '';
+    // Grounding context: the tool results travel as a dedicated final user
+    // message so history stays a clean conversation (no protocol JSON
+    // leaking into the transcript the visitor sees on reload).
+    const grounding = state.products.length
+      ? `Tool results — discuss ONLY these products, with their links:\n${JSON.stringify(state.products)}`
+      : 'Tool results: no products were found for the request.';
     const stream = await answerModel.stream([
       { role: 'system', content: ANSWER_SYSTEM_PROMPT },
       ...state.messages,
+      { role: 'user', content: grounding },
     ]);
     for await (const chunk of stream) {
       content += String((chunk as AIMessage).content ?? '');

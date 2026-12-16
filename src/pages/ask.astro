@@ -66,16 +66,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     function appendCards(products: any[]) {
       for (const p of products) {
         const card = document.createElement('a');
-        card.href = p.affiliateUrl;
-        card.target = '_blank';
+        // affiliateUrl when present; never a dead link — fall back to the
+        // site's own product page (same convention as the Threads caption)
+        const link = p.affiliateUrl || `/products/${encodeURIComponent(p.id)}/`;
+        card.href = link;
+        card.target = p.affiliateUrl ? '_blank' : '_self';
         card.rel = 'sponsored noopener noreferrer';
         card.className =
           'flex gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-primary-400 transition-colors';
-        const img = document.createElement('img');
-        img.src = p.imageUrl || '';
-        img.alt = p.title;
-        img.loading = 'lazy';
-        img.className = 'w-16 h-16 rounded-lg object-contain bg-white';
+        if (p.imageUrl) {
+          const img = document.createElement('img');
+          img.src = p.imageUrl;
+          img.alt = p.title;
+          img.loading = 'lazy';
+          img.className = 'w-16 h-16 rounded-lg object-contain bg-white';
+          card.appendChild(img);
+        }
         const body = document.createElement('div');
         body.className = 'min-w-0';
         const title = document.createElement('div');
@@ -85,7 +91,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         meta.className = 'text-xs text-slate-500 dark:text-slate-400';
         meta.textContent = [p.category, p.rating && `⭐ ${p.rating}`, p.coupon && p.coupon].filter(Boolean).join(' · ');
         body.append(title, meta);
-        card.append(img, body);
+        card.append(body);
         messagesEl.appendChild(card);
       }
       messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -101,16 +107,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const bubble = appendBubble('assistant');
       bubble.textContent = '…';
 
-      let failedOnce = false;
       try {
         const res = await fetch('/api/agent/', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ message }),
         });
-        if (res.status === 401 && !failedOnce) {
+        if (res.status === 401) {
           // expired/invalid thread cookie — one reload bootstraps a fresh one
-          failedOnce = true;
           window.location.reload();
           return;
         }
@@ -141,7 +145,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               bubble.textContent = (bubble.textContent === '…' ? '' : bubble.textContent) + event.content;
               messagesEl.scrollTop = messagesEl.scrollHeight;
             } else if (event.type === 'done') {
-              if (event.resting) showResting(event.content ?? bubble.textContent);
+              if (event.resting) {
+                // resting: one clean banner, not the same sentence twice
+                bubble.textContent = '';
+                showResting(event.content || 'Our assistant is resting today.');
+                return;
+              }
               if (event.products?.length) appendCards(event.products);
             } else if (event.type === 'error') {
               bubble.textContent = event.content ?? 'Assistant hiccuped.';

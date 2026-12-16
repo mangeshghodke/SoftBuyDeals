@@ -4,8 +4,9 @@ import { AgentState, buildAgentGraph, createGroqModels } from '../../lib/agent/g
 import { createStubModels } from '../../lib/agent/stub';
 import { createAgentTools } from '../../lib/agent/tools';
 import { createD1Checkpointer } from '../../lib/agent/checkpointer';
-import { checkGroqBudget, consumeGroqBudget, checkSessionThrottle } from '../../lib/agent/budget';
+import { checkGroqBudget, consumeGroqBudget, releaseGroqBudget, checkSessionThrottle, checkIpDaily } from '../../lib/agent/budget';
 import { signThreadId, verifyThreadId } from '../../lib/agent/thread-cookie';
+import { scrubPrices } from '../../lib/agent/sanitize';
 
 const MAX_MESSAGE_CHARS = 500;
 const RESTING_MESSAGE =
@@ -16,35 +17,43 @@ function sseEvent(payload: Record<string, unknown>): string {
   return `data: ${JSON.stringify(payload)}\n\n`;
 }
 
-function streamEvents(events: Array<Record<string, unknown>>): Response {
-  const encoder = new TextEncoder();
-  const body = new ReadableStream({
-    start(controller) {
-      for (const event of events) controller.enqueue(encoder.encode(sseEvent(event)));
-      controller.close();
-    },
-  });
-  return new Response(body, {
+function restingResponse(cookieValue: string | null): Response {
+  const headers: Record<string, string> = {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+  };
+  if (cookieValue) headers['Set-Cookie'] = cookieValue;
+  return new Response(`data: ${JSON.stringify({ type: 'token', content: RESTING_MESSAGE })}\n\ndata: ${JSON.stringify({ type: 'done', products: [], resting: true, content: RESTING_MESSAGE })}\n\n`, {
     status: 200,
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    },
+    headers,
   });
+}
+
+function clientIp(request: Request, clientAddress?: string): string {
+  return clientAddress || request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
 }
 
 /**
  * POST /api/agent/ — one shopping-assistant turn, streamed as SSE.
  *
- * Order matters: cookie gate → length check → throttle → budget → (llm).
- * The budget gate runs before any Groq call, because the free account's
- * limits are shared across every visitor.
+ * Order matters: cookie gate → length check → per-IP quota (a cookie-less
+ * client gets a fresh thread each request, so thread throttles alone can't
+ * stop a shared-budget drain) → thread throttle → budget → (llm).
  */
-export const POST: APIRoute = async ({ request, cookies }) => {
+export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
   const db = env.DB;
   const secret = env.SESSION_SECRET as string;
-  const stubMode = env.AGENT_STUB === '1';
+  // Stub mode must resolve in every environment: wrangler dev injects the flag
+  // into the worker env, astro dev only exposes it via process.env, and the
+  // built worker has neither unless someone set the secret on purpose.
+  // Stub flag reaches the code through different doors per environment:
+  // wrangler dev injects it into the worker env, astro dev exposes it only on
+  // import.meta.env, and the built worker has neither unless deliberately set.
+  const stubFlag = String(
+    (env as any).AGENT_STUB ?? (import.meta.env as any)?.AGENT_STUB ?? process.env?.AGENT_STUB ?? '',
+  );
+  const stubMode = stubFlag === '1' && !import.meta.env?.PROD;
 
   // 1. Thread identity: a missing cookie is bootstrapped; a forged one is not.
   // The thread id is ALWAYS the bare uuid — the cookie carries its signature.
@@ -61,11 +70,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   } else {
     threadId = crypto.randomUUID();
   }
-  const setCookie = () => {
-    cookies.set('agent_thread', signThreadId(threadId, secret), {
-      path: '/', httpOnly: true, secure: import.meta.env.PROD, sameSite: 'lax', maxAge: 60 * 60 * 24 * 30,
-    });
-  };
+  const cookieValue = `agent_thread=${signThreadId(threadId, secret)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`;
 
   // 2. Input validation.
   let message = '';
@@ -89,34 +94,50 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     });
   }
 
-  // 3. Per-thread throttle (runaway visitor guard).
+  // 3. Per-IP daily quota — the guard that actually stops a budget drain.
+  const ip = clientIp(request, clientAddress);
+  if (!(await checkIpDaily(db, ip))) {
+    return new Response(JSON.stringify({ error: 'Daily chat limit reached for today. Come back tomorrow!' }), {
+      status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '3600' },
+    });
+  }
+
+  // 4. Per-thread anti-runaway throttle.
   if (await checkSessionThrottle(db, threadId)) {
     return new Response(JSON.stringify({ error: 'Slow down a sec — too many messages.' }), {
       status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '60' },
     });
   }
 
-  // 4. Global Groq budget (2 calls per turn: router + answer).
-  const budget = await checkGroqBudget(db);
-  const reservation = budget.allowed ? await consumeGroqBudget(db, 2) : { ok: false, exhausted: true };
-  if (!reservation.ok) {
-    setCookie();
-    return streamEvents([
-      { type: 'token', content: RESTING_MESSAGE },
-      { type: 'done', products: [], resting: true },
-    ]);
+  // 5. Global Groq budget (2 calls per turn: router + answer). Stub mode never
+  // calls Groq, so it must not consume the real quota — otherwise e2e runs eat
+  // the production budget and the tests themselves trip the resting path.
+  if (!stubMode) {
+    const budget = await checkGroqBudget(db);
+    const reservation = budget.allowed ? await consumeGroqBudget(db, 2) : { ok: false, exhausted: true };
+    if (!reservation.ok) {
+      return restingResponse(cookieValue);
+    }
   }
 
-  // 5. The graph.
-  const tools = createAgentTools(db);
-  const checkpointer = createD1Checkpointer(db);
-  const models = stubMode ? createStubModels({}) : createGroqModels(env.GROQ_API_KEY as string);
-
+  // 6. The graph.
   let graph;
   try {
-    graph = buildAgentGraph({ routerModel: models.router as any, answerModel: models.answer as any, checkpointer }, tools);
+    const tools = createAgentTools(db);
+    const checkpointer = createD1Checkpointer(db);
+    const models = stubMode
+      ? createStubModels({
+          // e2e can drive the graph through a scripted intent (default smalltalk)
+          intent: String((env as any).AGENT_STUB_INTENT ?? (import.meta.env as any)?.AGENT_STUB_INTENT ?? ''),
+        })
+      : createGroqModels(env.GROQ_API_KEY as string);
+    graph = buildAgentGraph(
+      { routerModel: models.router as any, answerModel: models.answer as any, checkpointer },
+      tools,
+    );
   } catch (err) {
     console.error('agent graph build failed:', err);
+    await releaseGroqBudget(db, 2); // nothing was spent — give the slots back
     return new Response(JSON.stringify({ error: 'Assistant unavailable. Try again later.' }), {
       status: 500, headers: { 'Content-Type': 'application/json' },
     });
@@ -125,29 +146,47 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const config = { configurable: { thread_id: threadId } };
   const encoder = new TextEncoder();
 
-  // 6. Stream tokens from the answer node, then one done event with the
-  // products found (from state — never from the LLM's text).
+  // 7. Stream tokens from the answer node (prices scrubbed server-side), then
+  // one done event with the products found (from state — never from LLM text).
+  let aborted = false;
   const body = new ReadableStream({
     async start(controller) {
+      const enqueue = (payload: Record<string, unknown>) => {
+        if (!aborted) controller.enqueue(encoder.encode(sseEvent(payload)));
+      };
       try {
         const stream = await graph.stream(
           { messages: [{ role: 'user', content: trimmed }] },
           { ...config, streamMode: 'messages' as const },
         );
         for await (const chunk of stream) {
+          if (aborted) break;
           const [message, meta] = chunk as [any, any];
           if (meta?.langgraph_node !== 'answer') continue;
           const text = typeof message?.content === 'string' ? message.content : '';
-          if (text) controller.enqueue(encoder.encode(sseEvent({ type: 'token', content: text })));
+          if (text) enqueue({ type: 'token', content: scrubPrices(text) });
         }
-        const snapshot = await graph.getState(config as any);
-        const products = ((snapshot as any)?.values as typeof AgentState.State)?.products ?? [];
-        controller.enqueue(encoder.encode(sseEvent({ type: 'done', products })));
+        if (!aborted) {
+          const snapshot = await graph.getState(config as any);
+          const products = ((snapshot as any)?.values as typeof AgentState.State)?.products ?? [];
+          enqueue({ type: 'done', products });
+        }
       } catch (err) {
         console.error('agent stream failed:', err);
-        controller.enqueue(encoder.encode(sseEvent({ type: 'error', content: 'Assistant hiccuped. Try again.' })));
+        await releaseGroqBudget(db, 2);
+        enqueue({ type: 'error', content: 'Assistant hiccuped. Try again.' });
       }
-      controller.close();
+      if (!aborted) {
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
+      }
+    },
+    cancel() {
+      // visitor left: stop enqueueing and release the unused budget slots
+      aborted = true;
     },
   });
 
@@ -157,19 +196,20 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
+      'Set-Cookie': cookieValue,
     },
   });
-  setCookie();
   return res;
 };
 
-/** GET /api/agent/?thread_id= — prior messages, for reload rehydration. */
-export const GET: APIRoute = async ({ cookies, url }) => {
+/** GET /api/agent/ — prior messages for reload rehydration (real turns only). */
+export const GET: APIRoute = async ({ cookies }) => {
   const db = env.DB;
   const secret = env.SESSION_SECRET as string;
   const existing = cookies.get('agent_thread')?.value;
   const threadId = existing ? verifyThreadId(existing, secret) : null;
-  if (!threadId && !url.searchParams.get('thread_id')) {
+
+  if (!threadId) {
     return new Response(JSON.stringify({ messages: [] }), {
       status: 200, headers: { 'Content-Type': 'application/json' },
     });
@@ -177,15 +217,16 @@ export const GET: APIRoute = async ({ cookies, url }) => {
 
   try {
     const checkpointer = createD1Checkpointer(db);
-    const tools = createAgentTools(db);
-    const models = createStubModels({});
-    const graph = buildAgentGraph({ routerModel: models.router as any, answerModel: models.answer as any, checkpointer }, tools);
-    const id = threadId ?? (url.searchParams.get('thread_id') as string);
-    const snapshot = await graph.getState({ configurable: { thread_id: id } } as any);
-    const messages = (((snapshot as any)?.values as typeof AgentState.State)?.messages ?? []).map((m: any) => ({
-      role: m.getType?.() ?? m.role ?? 'user',
-      content: typeof m.content === 'string' ? m.content : '',
-    }));
+    const tuple = await checkpointer.getTuple({ configurable: { thread_id: threadId } });
+    // Deserialized messages may be class instances (getType) or plain objects
+    // (role/_getType) depending on the serde roundtrip — accept all shapes.
+    const raw = (tuple?.checkpoint as any)?.channel_values?.messages ?? [];
+    const messages = raw
+      .map((m: any) => {
+        const type = String(m?.getType?.() ?? m?._getType?.() ?? m?.role ?? '');
+        return { role: type === 'human' || type === 'user' ? 'user' : 'assistant', content: typeof m?.content === 'string' ? m.content : '' };
+      })
+      .filter((m: any) => m.content);
     return new Response(JSON.stringify({ messages }), {
       status: 200, headers: { 'Content-Type': 'application/json' },
     });

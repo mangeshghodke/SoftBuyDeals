@@ -85,6 +85,39 @@ describe('buildAgentGraph routing', () => {
     expect(result.products).toEqual([]);
   });
 
+  test('tool nodes never inject messages into the conversation history', async () => {
+    const { result } = await runGraph(
+      { intent: 'recommend', args: { query: 'headphones' }, answer: 'Check these out!' },
+      'I need headphones',
+    );
+
+    // history must contain only the real turns: user in, assistant out
+    for (const m of result.messages) {
+      expect(String(m.content)).not.toContain('TOOL_RESULT');
+    }
+    expect(result.messages.filter((m: any) => m.getType?.() === 'human')).toHaveLength(1);
+    expect(result.messages.filter((m: any) => m.getType?.() === 'ai')).toHaveLength(1);
+  });
+
+  test('compare with no ids resolves products through search', async () => {
+    // first turn, visitor names products by words: "compare the two headphone models"
+    const { result } = await runGraph(
+      { intent: 'compare', args: { query: 'headphones' }, answer: 'Here is the comparison.' },
+      'compare the two headphone models',
+    );
+    expect(result.intent).toBe('compare');
+    expect(result.products.length).toBeGreaterThanOrEqual(1);
+    expect(result.products.every((p: any) => !('price' in p))).toBe(true);
+  });
+
+  test('product_detail with no id resolves the best search match', async () => {
+    const { result } = await runGraph(
+      { intent: 'product_detail', args: { query: 'air fryer' }, answer: 'The air fryer is great.' },
+      'tell me about the air fryer',
+    );
+    expect(result.products.map((p: any) => p.id)).toEqual(['k2001']);
+  });
+
   test('smalltalk path calls the answer model but never a tool', async () => {
     const { result } = await runGraph(
       { intent: 'smalltalk', args: {}, answer: 'I only recommend products.' },

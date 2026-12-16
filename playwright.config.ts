@@ -15,10 +15,12 @@ export default defineConfig({
   },
   webServer: {
     // AGENT_STUB=1 makes /api/agent deterministic offline (no Groq calls);
+    // AGENT_STUB_INTENT=recommend exercises the product-card path too.
     // CLOUDFLARE_API_TOKEN is required for the AI binding's dev session.
     command: 'AGENT_STUB=1 npm run dev -- --host 127.0.0.1 --port 4321',
     env: {
       AGENT_STUB: '1',
+      AGENT_STUB_INTENT: 'recommend',
       CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN || '',
     },
     url: 'http://127.0.0.1:4321',
