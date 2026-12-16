@@ -32,6 +32,14 @@ Amazon Associates deals site. Live at https://softbuydeals.in. SSR via Cloudflar
 - `src/pages/api/login.ts`: login with JSON mode (`Accept: application/json` → JSON response + Set-Cookie), plus HTML redirect mode for forms. Hardened: dummy-hash equal-timing for unknown emails, only real admin email tracked for lockout.
 - `src/lib/rate-limit.ts`: rate_limits D1 table (IP + account lockout keys), threshold-based lockout
 - `src/lib/threads.ts`: `postThread()` — TEXT-only builds caption, resolves/refreshes token from D1
+- **AI shopping assistant (LangGraph, public chat):**
+  - `src/lib/agent/graph.ts` — StateGraph: router (gpt-oss-20b, classifies via forced `route` tool) → conditional edges → recommend/compare/productDetail/smalltalk nodes → streaming answer node (gpt-oss-120b); `createGroqModels()` builds both; deps injected (models + tools + checkpointer) so tests use stubs
+  - `src/lib/agent/tools.ts` — D1 tools (search/details/compare) returning the PRICE-STRIPPED public shape via `getPublicProduct` (`src/lib/agent/public.ts`); invented-category fallback in search
+  - `src/lib/agent/checkpointer.ts` — D1 LangGraph checkpointer (`langgraph_checkpoints`/`langgraph_writes` tables, serde off MemorySaver, checkpoints resume across isolates)
+  - `src/lib/agent/budget.ts` — global daily Groq cap 800 (atomic `UPDATE ... WHERE count < cap`; D1 reports changes at `meta.changes`), checked before every turn (2 calls/turn); 10 msg/min per-thread throttle
+  - `src/lib/agent/thread-cookie.ts` — HMAC-signed `agent_thread` cookie (SESSION_SECRET); thread id is ALWAYS the bare uuid, the cookie carries the signature
+  - `src/pages/api/agent.ts` — POST streams SSE (`token` deltas + final `done{products}` from STATE, never LLM text); GET returns history; cookie gate (bootstrap on missing, 401 on forged); `AGENT_STUB=1` swaps in `src/lib/agent/stub.ts` for deterministic e2e
+  - `src/pages/ask.astro` — chat UI (streaming bubbles + affiliate product cards, no prices), linked as "Ask AI" in NAV_LINKS (`src/config.ts`), in `sitemap.xml.ts`
 - `src/pages/api/csrf.ts`: GET endpoint returning `{csrfToken}` (session-guarded) — used by the mobile app
 - `src/pages/api/generate-description.ts`, `generate-review.ts`: AI copy generation (session + CSRF guarded)
 - `src/lib/session.ts`: session cookie (HMAC, 24h TTL) + CSRF tokens
@@ -47,7 +55,8 @@ Amazon Associates deals site. Live at https://softbuydeals.in. SSR via Cloudflar
 - Telegram notify on product create (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNEL_ID`)
 - Threads post on create (`THREADS_ACCESS_TOKEN`, `THREADS_USER_ID`) — deliberately TEXT-only (no image; the affiliate link auto-previews in the app), caption capped at 500 chars by truncating the title line. The caption link uses the **affiliate URL** (`affiliateUrl`, falls back to `amazonUrl`, then the site product page) so clicks go to the affiliate link, not softbuydeals.in
 - Contact form via Resend from support@softbuydeals.in
-- AI: `@cf/zai-org/glm-4.7-flash` model
+- AI: `@cf/zai-org/glm-4.7-flash` model (admin copy generation)
+- **Agent LLMs via Groq free tier** (`GROQ_API_KEY` worker secret): router `openai/gpt-oss-20b`, answer `openai/gpt-oss-120b` (llama models are NOT available on this account)
 
 ## Constraints / blockers
 - Cloudflare API token CANNOT modify DNS (user does DNS in Cloudflare dashboard)
