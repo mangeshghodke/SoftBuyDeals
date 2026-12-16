@@ -1,0 +1,180 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Ask AI — Shopping Assistant"
+  description="Tell our AI shopping assistant what you need and get curated product picks with links, straight from our deal list."
+>
+  <div class="py-10 md:py-16">
+    <div class="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl">
+      <h1 class="text-3xl md:text-4xl font-bold text-slate-900 dark:text-white mb-2">Ask AI</h1>
+      <p class="text-slate-600 dark:text-slate-400 mb-8">
+        Describe what you're looking for — our assistant picks real products from our deals list.
+        Prices stay on the product page; here you get the picks.
+      </p>
+
+      <div
+        id="agent-chat"
+        class="glass-panel rounded-2xl p-4 md:p-6 flex flex-col gap-4 min-h-[60vh]"
+      >
+        <div id="agent-messages" class="flex flex-col gap-4 flex-1 overflow-y-auto max-h-[60vh]" aria-live="polite"></div>
+
+        <div id="agent-resting" class="hidden p-4 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-xl text-amber-700 dark:text-amber-300 text-sm"></div>
+
+        <form id="agent-form" class="flex gap-2">
+          <input
+            id="agent-input"
+            type="text"
+            maxlength="500"
+            autocomplete="off"
+            placeholder="e.g. wireless headphones for the gym"
+            class="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+          />
+          <button
+            type="submit"
+            id="agent-send"
+            class="px-4 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium transition-colors disabled:opacity-50"
+          >
+            Send
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const messagesEl = document.getElementById('agent-messages')!;
+    const formEl = document.getElementById('agent-form') as HTMLFormElement;
+    const inputEl = document.getElementById('agent-input') as HTMLInputElement;
+    const sendEl = document.getElementById('agent-send') as HTMLButtonElement;
+    const restingEl = document.getElementById('agent-resting')!;
+
+    function appendBubble(role: 'user' | 'assistant'): HTMLDivElement {
+      const wrap = document.createElement('div');
+      wrap.className = role === 'user' ? 'flex justify-end' : 'flex justify-start';
+      const bubble = document.createElement('div');
+      bubble.className =
+        role === 'user'
+          ? 'max-w-[80%] px-4 py-2.5 rounded-2xl bg-primary-600 text-white text-sm whitespace-pre-wrap'
+          : 'max-w-[80%] px-4 py-2.5 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white text-sm whitespace-pre-wrap';
+      wrap.appendChild(bubble);
+      messagesEl.appendChild(wrap);
+      return bubble;
+    }
+
+    function appendCards(products: any[]) {
+      for (const p of products) {
+        const card = document.createElement('a');
+        card.href = p.affiliateUrl;
+        card.target = '_blank';
+        card.rel = 'sponsored noopener noreferrer';
+        card.className =
+          'flex gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-primary-400 transition-colors';
+        const img = document.createElement('img');
+        img.src = p.imageUrl || '';
+        img.alt = p.title;
+        img.loading = 'lazy';
+        img.className = 'w-16 h-16 rounded-lg object-contain bg-white';
+        const body = document.createElement('div');
+        body.className = 'min-w-0';
+        const title = document.createElement('div');
+        title.className = 'text-sm font-medium text-slate-900 dark:text-white line-clamp-2';
+        title.textContent = p.title;
+        const meta = document.createElement('div');
+        meta.className = 'text-xs text-slate-500 dark:text-slate-400';
+        meta.textContent = [p.category, p.rating && `⭐ ${p.rating}`, p.coupon && p.coupon].filter(Boolean).join(' · ');
+        body.append(title, meta);
+        card.append(img, body);
+        messagesEl.appendChild(card);
+      }
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function showResting(text: string) {
+      restingEl.textContent = text;
+      restingEl.classList.remove('hidden');
+    }
+
+    async function send(message: string) {
+      appendBubble('user').textContent = message;
+      const bubble = appendBubble('assistant');
+      bubble.textContent = '…';
+
+      let failedOnce = false;
+      try {
+        const res = await fetch('/api/agent/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ message }),
+        });
+        if (res.status === 401 && !failedOnce) {
+          // expired/invalid thread cookie — one reload bootstraps a fresh one
+          failedOnce = true;
+          window.location.reload();
+          return;
+        }
+        if (res.status === 429) {
+          bubble.textContent = 'Slow down a sec — too many messages.';
+          return;
+        }
+        if (!res.ok) {
+          bubble.textContent = 'Assistant hiccuped. Try again.';
+          return;
+        }
+
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            const json = frame.replace(/^data: /, '').trim();
+            if (!json) continue;
+            let event: any;
+            try { event = JSON.parse(json); } catch { continue; }
+            if (event.type === 'token') {
+              bubble.textContent = (bubble.textContent === '…' ? '' : bubble.textContent) + event.content;
+              messagesEl.scrollTop = messagesEl.scrollHeight;
+            } else if (event.type === 'done') {
+              if (event.resting) showResting(event.content ?? bubble.textContent);
+              if (event.products?.length) appendCards(event.products);
+            } else if (event.type === 'error') {
+              bubble.textContent = event.content ?? 'Assistant hiccuped.';
+            }
+          }
+        }
+      } catch {
+        bubble.textContent = 'Connection failed. Try again.';
+      }
+    }
+
+    formEl.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const message = inputEl.value.trim();
+      if (!message) return;
+      inputEl.value = '';
+      sendEl.disabled = true;
+      send(message).finally(() => { sendEl.disabled = false; inputEl.focus(); });
+    });
+
+    // Rehydrate prior turns on reload.
+    void (async () => {
+      try {
+        const res = await fetch('/api/agent/', { headers: { Accept: 'application/json' } });
+        const { messages } = await res.json();
+        for (const m of messages ?? []) {
+          if (m.role === 'user') appendBubble('user').textContent = m.content;
+          else if (m.content) appendBubble('assistant').textContent = m.content;
+        }
+      } catch {}
+    })();
+
+    document.addEventListener('astro:page-load', () => inputEl.focus());
+    inputEl.focus();
+  </script>
+</BaseLayout>
