@@ -8,8 +8,20 @@ import type { D1Like } from './tools';
  */
 export const GROQ_DAILY_CAP = 800;
 
+let _dailyTableEnsured = false;
+
+async function ensureDailyTable(db: D1Like): Promise<void> {
+  if (_dailyTableEnsured) return;
+  await db
+    .prepare('CREATE TABLE IF NOT EXISTS agent_groq_daily (day TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0)')
+    .bind()
+    .run();
+  _dailyTableEnsured = true;
+}
+
 /** Budget status for today. Read-only: never call before the atomic consume. */
 export async function checkGroqBudget(db: D1Like): Promise<{ allowed: boolean; remaining: number }> {
+  await ensureDailyTable(db);
   const day = new Date().toISOString().slice(0, 10);
   const row = await db.prepare('SELECT count FROM agent_groq_daily WHERE day = ?').bind(day).first();
   const count = (row?.count as number) ?? 0;
@@ -24,16 +36,19 @@ export async function consumeGroqBudget(
   db: D1Like,
   n = 1,
 ): Promise<{ ok: boolean; exhausted: boolean }> {
+  await ensureDailyTable(db);
   const day = new Date().toISOString().slice(0, 10);
 
   await db.prepare('INSERT OR IGNORE INTO agent_groq_daily (day, count) VALUES (?, 0)').bind(day).run();
 
   for (let i = 0; i < n; i++) {
-    const res = await db
+    const res = (await db
       .prepare('UPDATE agent_groq_daily SET count = count + 1 WHERE day = ? AND count < ?')
       .bind(day, GROQ_DAILY_CAP)
-      .run();
-    if ((res?.changes ?? 0) === 0) {
+      .run()) as any;
+    // Real D1 reports changes under meta.changes; fakes may use either shape.
+    const changes = res?.meta?.changes ?? res?.changes ?? 0;
+    if (changes === 0) {
       return { ok: false, exhausted: true };
     }
   }

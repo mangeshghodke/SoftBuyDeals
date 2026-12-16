@@ -14,7 +14,13 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4321',
+    // AGENT_STUB=1 makes /api/agent deterministic offline (no Groq calls);
+    // CLOUDFLARE_API_TOKEN is required for the AI binding's dev session.
+    command: 'AGENT_STUB=1 npm run dev -- --host 127.0.0.1 --port 4321',
+    env: {
+      AGENT_STUB: '1',
+      CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN || '',
+    },
     url: 'http://127.0.0.1:4321',
     reuseExistingServer: true,
     timeout: 120_000,
