@@ -1,11 +1,15 @@
-import { describe, expect, test, beforeEach } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import {
   checkGroqBudget,
   consumeGroqBudget,
   releaseGroqBudget,
   checkSessionThrottle,
   checkIpDaily,
+  checkSessionDaily,
+  checkSessionCooldown,
   IP_DAILY_CAP,
+  SESSION_DAILY_CAP,
+  SESSION_COOLDOWN_MS,
   GROQ_DAILY_CAP,
 } from '../../../src/lib/agent/budget';
 
@@ -21,6 +25,7 @@ function fakeDb() {
 
   const db: any = {
     _daily: daily,
+    _limits: limits,
     prepare(sql: string) {
       const norm = sql.replace(/\s+/g, ' ').trim();
       const bind = (...args: unknown[]) => ({
@@ -139,6 +144,44 @@ describe('session throttle', () => {
     expect(await checkSessionThrottle(db, 't1')).toBe(true);
     // a different session is unaffected
     expect(await checkSessionThrottle(db, 't2')).toBe(false);
+  });
+});
+
+describe('per-session daily quota', () => {
+  test('blocks a session after its daily message cap', async () => {
+    const { db } = fakeDb();
+    for (let i = 0; i < SESSION_DAILY_CAP; i++) {
+      expect(await checkSessionDaily(db, 't1')).toBe(true);
+    }
+    expect(await checkSessionDaily(db, 't1')).toBe(false);
+    // other sessions unaffected
+    expect(await checkSessionDaily(db, 't2')).toBe(true);
+  });
+});
+
+describe('per-session cooldown (the delay that protects the free tier)', () => {
+  test('second message within the cooldown window reports wait seconds', async () => {
+    const { db } = fakeDb();
+    expect(await checkSessionCooldown(db, 't1', SESSION_COOLDOWN_MS)).toBeNull();
+    const wait = await checkSessionCooldown(db, 't1', SESSION_COOLDOWN_MS);
+    expect(wait).not.toBeNull();
+    expect((wait as number) > 0).toBe(true);
+    expect((wait as number) <= SESSION_COOLDOWN_MS / 1000).toBe(true);
+  });
+
+  test('cooldown passes once the window has elapsed', async () => {
+    const { db } = fakeDb();
+    expect(await checkSessionCooldown(db, 't1', SESSION_COOLDOWN_MS)).toBeNull();
+    // simulate the previous message landing long ago
+    const row = db._limits.get('agent:cooldown:t1');
+    row.window_end = Date.now() - 1_000;
+    expect(await checkSessionCooldown(db, 't1', SESSION_COOLDOWN_MS)).toBeNull();
+  });
+
+  test('cooldown can be turned off (0ms) for deterministic e2e', async () => {
+    const { db } = fakeDb();
+    expect(await checkSessionCooldown(db, 't1', 0)).toBeNull();
+    expect(await checkSessionCooldown(db, 't1', 0)).toBeNull();
   });
 });
 

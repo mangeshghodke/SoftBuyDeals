@@ -21,6 +21,7 @@ export default defineConfig({
     env: {
       AGENT_STUB: '1',
       AGENT_STUB_INTENT: 'recommend',
+      AGENT_SESSION_COOLDOWN_MS: '0', // deterministic contract tests
       CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN || '',
     },
     url: 'http://127.0.0.1:4321',

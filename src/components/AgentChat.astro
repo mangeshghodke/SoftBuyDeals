@@ -72,6 +72,25 @@
 
   let historyLoaded = false;
 
+  /**
+   * One chat thread per browser session. sessionStorage is the per-tab marker:
+   * if this tab has no thread yet, we expire any signed cookie left by an older
+   * session so the server mints a brand-new conversation on the first message —
+   * every new session starts with empty history instead of inheriting an old
+   * one. (No extra request needed: the first real POST bootstraps for free.)
+   */
+  function beginSession() {
+    if (sessionStorage.getItem('agent_thread')) return;
+    document.cookie = 'agent_thread=; Max-Age=0; path=/';
+  }
+
+  /** After a bootstrapping POST, remember this session's thread. */
+  function rememberThread(res: Response) {
+    if (sessionStorage.getItem('agent_thread')) return;
+    const signed = /agent_thread=([^;]*)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+    if (signed) sessionStorage.setItem('agent_thread', signed);
+  }
+
   function openChat() {
     panel!.classList.remove('hidden');
     panel!.classList.add('flex');
@@ -165,13 +184,16 @@
       });
       if (res.status === 401) {
         // expired/invalid thread cookie — one reload bootstraps a fresh one
+        sessionStorage.removeItem('agent_thread');
         window.location.reload();
         return;
       }
       if (res.status === 429) {
-        bubble.textContent = 'Slow down a sec — too many messages.';
+        const data = await res.json().catch(() => ({}));
+        bubble.textContent = (data as any).error ?? 'Too fast — give it a moment.';
         return;
       }
+      rememberThread(res);
       if (!res.ok) {
         bubble.textContent = 'Assistant hiccuped. Try again.';
         return;
@@ -215,6 +237,7 @@
     if (launcher!.dataset.agentBound === 'true') return;
     launcher!.dataset.agentBound = 'true';
 
+    beginSession();
     launcher!.addEventListener('click', () => {
       panel!.classList.contains('hidden') ? openChat() : closeChat();
     });

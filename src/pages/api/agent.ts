@@ -4,7 +4,18 @@ import { AgentState, buildAgentGraph, createGroqModels } from '../../lib/agent/g
 import { createStubModels } from '../../lib/agent/stub';
 import { createAgentTools } from '../../lib/agent/tools';
 import { createD1Checkpointer } from '../../lib/agent/checkpointer';
-import { checkGroqBudget, consumeGroqBudget, releaseGroqBudget, checkSessionThrottle, checkIpDaily } from '../../lib/agent/budget';
+import {
+  checkGroqBudget,
+  consumeGroqBudget,
+  releaseGroqBudget,
+  checkSessionThrottle,
+  checkSessionDaily,
+  checkSessionCooldown,
+  checkIpDaily,
+  IP_DAILY_CAP,
+  SESSION_DAILY_CAP,
+  SESSION_COOLDOWN_MS,
+} from '../../lib/agent/budget';
 import { signThreadId, verifyThreadId } from '../../lib/agent/thread-cookie';
 import { scrubPrices } from '../../lib/agent/sanitize';
 
@@ -96,13 +107,34 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
 
   // 3. Per-IP daily quota — the guard that actually stops a budget drain.
   const ip = clientIp(request, clientAddress);
-  if (!(await checkIpDaily(db, ip))) {
+  if (!(await checkIpDaily(db, ip, IP_DAILY_CAP))) {
     return new Response(JSON.stringify({ error: 'Daily chat limit reached for today. Come back tomorrow!' }), {
       status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '3600' },
     });
   }
 
-  // 4. Per-thread anti-runaway throttle.
+  // 4. Per-session guards: a conversation is one thread, so a new visit starts
+  // with a fresh allowance. Daily cap, then the cooldown delay that keeps the
+  // shared free-tier quota survivable (0 in e2e via AGENT_SESSION_COOLDOWN_MS).
+  if (!(await checkSessionDaily(db, threadId, SESSION_DAILY_CAP))) {
+    return new Response(JSON.stringify({ error: 'This chat has reached today’s message limit. Start a new chat!' }), {
+      status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '3600' },
+    });
+  }
+  // Config reaches the worker through different doors per environment (wrangler
+  // dev injects into env, astro dev only exposes import.meta.env).
+  const numCfg = (key: string, fallback: number): number => {
+    const raw = (env as any)?.[key] ?? (import.meta.env as any)?.[key];
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const cooldownMs = numCfg('AGENT_SESSION_COOLDOWN_MS', SESSION_COOLDOWN_MS);
+  const wait = await checkSessionCooldown(db, threadId, cooldownMs);
+  if (wait != null) {
+    return new Response(JSON.stringify({ error: `Give me a few seconds — your next answer is ready in ~${wait}s.` }), {
+      status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': String(wait) },
+    });
+  }
   if (await checkSessionThrottle(db, threadId)) {
     return new Response(JSON.stringify({ error: 'Slow down a sec — too many messages.' }), {
       status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '60' },
