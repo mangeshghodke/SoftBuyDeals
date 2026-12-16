@@ -1,8 +1,23 @@
 import { Annotation, END, START, StateGraph, type BaseChatModel } from '@langchain/langgraph';
 import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
+import { ChatGroq } from '@langchain/groq';
 import { ANSWER_SYSTEM_PROMPT, ROUTER_SYSTEM_PROMPT, ROUTER_TOOLS } from './prompts';
 import type { AgentToolImpls } from './tools';
 import type { PublicProduct } from './public';
+
+const ROUTER_MODEL = 'openai/gpt-oss-20b';
+const ANSWER_MODEL = 'openai/gpt-oss-120b';
+
+/**
+ * The two production models, both on Groq's free tier. Router is cheap/fast
+ * (classification), answer streams (temperature for a natural tone). Model
+ * tool-calling validated against Groq for both on 2026-12-16.
+ */
+export function createGroqModels(apiKey: string): { router: BaseChatModel; answer: BaseChatModel } {
+  const router = new ChatGroq({ apiKey, model: ROUTER_MODEL, temperature: 0 });
+  const answer = new ChatGroq({ apiKey, model: ANSWER_MODEL, temperature: 0.4, streaming: true });
+  return { router: router as unknown as BaseChatModel, answer: answer as unknown as BaseChatModel };
+}
 
 /**
  * Graph state: the conversation, plus the shopping slots the router fills and
