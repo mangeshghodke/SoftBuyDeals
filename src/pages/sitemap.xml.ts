@@ -13,7 +13,6 @@ const staticEntries: SitemapEntry[] = [
   { path: '/' },
   { path: '/products/' },
   { path: '/guides/' },
-  { path: '/ask/' },
   { path: '/about/' },
   { path: '/contact/' },
   { path: '/privacy/' },

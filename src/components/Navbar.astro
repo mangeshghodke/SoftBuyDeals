@@ -38,6 +38,15 @@ function isActive(href: string): boolean {
             </a>
           );
         })}
+        <button
+          type="button"
+          data-agent-open
+          class="flex items-center gap-1.5 text-sm font-medium text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300 transition-colors"
+          {...(isAdmin ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          Ask AI
+        </button>
       </nav>
 
       <div class="hidden md:flex items-center gap-4">
@@ -94,6 +103,14 @@ function isActive(href: string): boolean {
           </a>
         );
       })}
+      <button
+        type="button"
+        data-agent-open
+        class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-md text-base font-medium text-primary-600 dark:text-primary-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        Ask AI
+      </button>
     </div>
   </div>
 </header>
@@ -144,13 +161,25 @@ function isActive(href: string): boolean {
     }
   }
 
+  function setupAgentButtons() {
+    document.querySelectorAll('[data-agent-open]').forEach((button) => {
+      if ((button as HTMLElement).dataset.agentBound === 'true') return;
+      (button as HTMLElement).dataset.agentBound = 'true';
+      button.addEventListener('click', () => {
+        document.dispatchEvent(new CustomEvent('agent-chat:open'));
+      });
+    });
+  }
+
   // Run on initial load
   setupTheme();
   setupMobileMenu();
-  
+  setupAgentButtons();
+
   // Run on View Transitions page changes
   document.addEventListener('astro:page-load', () => {
     setupTheme();
     setupMobileMenu();
+    setupAgentButtons();
   });
 </script>

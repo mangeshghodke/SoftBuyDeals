@@ -17,7 +17,6 @@ export const NAV_LINKS = [
   { href: '/', label: 'Home' },
   { href: '/products/', label: 'Products' },
   { href: '/guides/', label: 'Buying Guides' },
-  { href: '/ask/', label: 'Ask AI' },
 ];
 
 export const FOOTER_LINKS = [

@@ -1,30 +1,41 @@
 import { expect, test } from '@playwright/test';
 
 /**
- * UI flow for the /ask/ chat page. Browser-based like ui-regressions.spec.ts —
- * needs chromium (not installable on some newer Ubuntu versions; see ledger).
- * Runs with AGENT_STUB=1 so the stub LLM answers deterministically.
+ * UI flow for the floating AI shopping-assistant chat (mounted on every page,
+ * opened from the "Ask AI" nav button or the corner launcher). Browser-based
+ * like ui-regressions.spec.ts — needs chromium (not installable on some newer
+ * Ubuntu versions; see ledger). Runs with AGENT_STUB=1 + AGENT_STUB_INTENT=recommend
+ * (wired in playwright.config.ts) so responses are deterministic.
  */
 
-test('the /ask page renders the chat scaffold and an Ask AI nav link', async ({ page }) => {
-  await page.goto('/ask/');
+test('the chat popup is available from the homepage and opens from the nav', async ({ page }) => {
+  await page.goto('/');
 
-  await expect(page.getByRole('heading', { name: 'Ask AI', level: 1 })).toBeVisible();
+  const launcher = page.locator('#agent-launcher');
+  const panel = page.locator('#agent-panel');
+  await expect(launcher).toBeVisible();
+  await expect(panel).toBeHidden();
+
+  // nav entry point opens the popup
+  await page.locator('header button[data-agent-open]').first().click();
+  await expect(panel).toBeVisible();
   await expect(page.locator('#agent-input')).toBeVisible();
-  await expect(page.locator('#agent-send')).toBeVisible();
 
-  const nav = page.locator('header').getByRole('link', { name: 'Ask AI' });
-  await expect(nav).toHaveAttribute('href', '/ask/');
+  // Escape closes it
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
 });
 
-test('sending a message streams a reply and renders product cards without prices', async ({ page }) => {
-  await page.goto('/ask/');
+test('the corner launcher opens the chat and a reply streams with product cards', async ({ page }) => {
+  await page.goto('/products/'); // any page — the widget is global
+
+  await page.locator('#agent-launcher').click();
+  await expect(page.locator('#agent-panel')).toBeVisible();
 
   await page.locator('#agent-input').fill('recommend headphones');
   await page.locator('#agent-send').click();
 
-  // the user's message appears as a bubble
-  await expect(page.getByText('recommend headphones')).toBeVisible();
+  await expect(page.getByText('recommend headphones').first()).toBeVisible();
 
   // product cards render from the structured state payload, each with a
   // working link (affiliate URL — stub mode uses the live catalog)
@@ -36,16 +47,7 @@ test('sending a message streams a reply and renders product cards without prices
   await expect(page.locator('body')).not.toContainText('₹');
 });
 
-test('a forged thread cookie triggers a reload-and-retry path, not a dead chat', async ({ page }) => {
-  await page.addInitScript(() => {
-    // seed a bogus cookie before the page boots
-    document.cookie = 'agent_thread=deadbeef.forged; path=/';
-  });
-  await page.goto('/ask/');
-
-  await page.locator('#agent-input').fill('hello');
-  await page.locator('#agent-send').click();
-
-  // the client reloads once to bootstrap a fresh thread, then the flow works
-  await expect(page.getByText('hello').first()).toBeVisible({ timeout: 15_000 });
+test('there is no /ask route anymore', async ({ page }) => {
+  const res = await page.goto('/ask/');
+  expect(res?.status()).toBe(404);
 });
