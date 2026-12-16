@@ -53,17 +53,24 @@ export function createAgentTools(db: D1Like): AgentToolImpls {
     async searchProducts({ query, category, maxBudget }): Promise<PublicProduct[]> {
       const all = await getProducts(db);
 
-      const matched = all.filter((p) => {
-        if (query && !titleMatches(p.title, query)) return false;
-        if (category && norm(p.category) !== norm(category)) return false;
-        if (maxBudget != null && parsePrice(p.price) > maxBudget) return false;
-        return true;
-      });
+      const matches = (opts: { withCategory: boolean }) =>
+        all
+          .filter((p) => {
+            if (query && !titleMatches(p.title, query)) return false;
+            if (opts.withCategory && category && norm(p.category) !== norm(category)) return false;
+            if (maxBudget != null && parsePrice(p.price) > maxBudget) return false;
+            return true;
+          })
+          .sort((a, b) => ratingValue(b.rating) - ratingValue(a.rating) || parsePrice(a.price) - parsePrice(b.price))
+          .slice(0, MAX_SEARCH_RESULTS)
+          .map(getPublicProduct);
 
-      return matched
-        .sort((a, b) => ratingValue(b.rating) - ratingValue(a.rating) || parsePrice(a.price) - parsePrice(b.price))
-        .slice(0, MAX_SEARCH_RESULTS)
-        .map(getPublicProduct);
+      // A router may invent a category that doesn't exist (keywords often look
+      // like categories). An over-strict filter returning nothing is worse than
+      // a slightly broader result set, so retry without the category.
+      const strict = matches({ withCategory: true });
+      if (strict.length > 0 || !category) return strict;
+      return matches({ withCategory: false });
     },
 
     async getProductDetails(id: string): Promise<PublicProduct | null> {

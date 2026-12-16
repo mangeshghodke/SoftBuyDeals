@@ -75,6 +75,14 @@ describe('createAgentTools', () => {
     expect(results.map((p) => p.rating)).toEqual(['4.9 out of 5.0', '4.7 out of 5.0', '4.5 out of 5.0']);
   });
 
+  test('searchProducts falls back to query-only when the given category matches nothing', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    // A router that invents a category ("headphones" is a keyword, not a
+    // category) must not wipe out otherwise-matching products.
+    const results = await tools.searchProducts({ query: 'headphones', category: 'headphones' });
+    expect(results.length).toBe(3);
+  });
+
   test('searchProducts returns empty array when nothing matches', async () => {
     const tools = createAgentTools(fakeDb(catalog) as any);
     expect(await tools.searchProducts({ query: 'zzzznomatch' })).toEqual([]);
