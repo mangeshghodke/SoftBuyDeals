@@ -37,3 +37,4 @@ data/
 
 # opencode session data
 .opencode/
+.superpowers/
