@@ -69,11 +69,9 @@ describe('createAgentTools', () => {
     const byCategory = await tools.searchProducts({ category: 'electronics' });
     expect(byCategory.map((p) => p.id).sort()).toEqual(['h1001', 'h1002', 'h1003', 'w4001', 'w4003', 'w4004']);
 
-    // in-budget matches rank FIRST; over-budget same-category items follow so
-    // the page still fills toward 4 results
+    // the budget is a hard filter: only in-budget items come back
     const byBudget = await tools.searchProducts({ category: 'electronics', maxBudget: 2500 });
-    expect(byBudget.slice(0, 4).map((p) => p.id).sort()).toEqual(['h1001', 'h1002', 'w4001', 'w4003']);
-    expect(byBudget.map((p) => p.id)).toContain('h1003');
+    expect(byBudget.map((p) => p.id).sort()).toEqual(['h1001', 'h1002', 'w4001', 'w4003']);
   });
 
   test('searchProducts ranks by rating within results', async () => {
@@ -112,13 +110,12 @@ describe('createAgentTools', () => {
     expect(results.every((p) => p.title.toLowerCase().includes('headphone'))).toBe(true);
   });
 
-  test('search fills toward 4 results, in-budget matches first', async () => {
+  test('a stated budget is respected when any in-budget match exists', async () => {
     const tools = createAgentTools(fakeDb(catalog) as any);
+    // only 3 in-budget matches exist, and 3 is the honest answer here: the
+    // budget is a hard filter, over-budget items never fill the page
     const results = await tools.searchProducts({ query: 'wireless', maxBudget: 2000 });
-    // only 3 in-budget matches exist; the 4th+ come from the same keyword over
-    // budget (budget is a ranking preference, not an empty-page guarantee)
-    expect(results.length).toBeGreaterThanOrEqual(4);
-    expect(results.slice(0, 3).map((p) => p.id).sort()).toEqual(['w4001', 'w4002', 'w4003']);
+    expect(results.map((p) => p.id).sort()).toEqual(['w4001', 'w4002', 'w4003']);
   });
 
   test('getProductDetails returns public shape for an existing id', async () => {

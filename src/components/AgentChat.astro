@@ -3,7 +3,8 @@
  * Floating AI shopping-assistant chat, mounted on every page via BaseLayout.
  * The agent itself lives server-side (/api/agent/); this is the shell:
  * launcher bubble, panel, streaming client. Follows the CommandPalette
- * pattern (global mount, re-bound on astro:page-load for view transitions).
+ * pattern: elements are re-queried and re-bound on every astro:page-load so
+ * ClientRouter view transitions can never leave a dead widget behind.
  */
 ---
 
@@ -61,79 +62,45 @@
 </div>
 
 <script>
-  const launcher = document.getElementById('agent-launcher');
-  const panel = document.getElementById('agent-panel');
-  const closeBtn = document.getElementById('agent-close');
-  const messagesEl = document.getElementById('agent-messages')!;
-  const formEl = document.getElementById('agent-form') as HTMLFormElement;
-  const inputEl = document.getElementById('agent-input') as HTMLInputElement;
-  const sendEl = document.getElementById('agent-send') as HTMLButtonElement;
-  const restingEl = document.getElementById('agent-resting')!;
-
-  let historyLoaded = false;
-
   // Shown when a chat opens empty, so first-time visitors know what this is.
   const WELCOME =
     "👋 Hi! I'm the SoftBuyDeals shopping assistant. Tell me what you need, like “wireless headphones for the gym” or “a gift under ₹2000”, and I'll pick real products from our deals list.";
 
   /**
-   * One chat thread per browser session. sessionStorage is the per-tab marker:
-   * if this tab has no thread yet, we expire any signed cookie left by an older
-   * session so the server mints a brand-new conversation on the first message -
-   * every new session starts with empty history instead of inheriting an old
-   * one. (No extra request needed: the first real POST bootstraps for free.)
+   * The live conversation (this tab). Kept in JS + sessionStorage so a
+   * ClientRouter view transition, which remounts the persisted widget shell,
+   * can re-render the panel instead of losing it.
    */
-  function beginSession() {
-    if (sessionStorage.getItem('agent_thread')) return;
-    document.cookie = 'agent_thread=; Max-Age=0; path=/';
+  type Turn = { role: 'user' | 'assistant'; content: string; products?: any[]; welcome?: boolean };
+  const store: { turns: Turn[]; resting: boolean; historyLoaded: boolean } = {
+    turns: [],
+    resting: false,
+    historyLoaded: false,
+  };
+
+  function loadStore() {
+    try {
+      const raw = sessionStorage.getItem('agent_chat_log');
+      if (raw) Object.assign(store, JSON.parse(raw));
+    } catch {}
   }
 
-  /** After a bootstrapping POST, remember this session's thread. */
-  function rememberThread(res: Response) {
-    if (sessionStorage.getItem('agent_thread')) return;
-    const signed = /agent_thread=([^;]*)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
-    if (signed) sessionStorage.setItem('agent_thread', signed);
+  function saveStore() {
+    try {
+      sessionStorage.setItem('agent_chat_log', JSON.stringify(store));
+    } catch {}
   }
 
-  function openChat() {
-    panel!.classList.remove('hidden');
-    panel!.classList.add('flex');
-    launcher!.setAttribute('aria-expanded', 'true');
-    if (!historyLoaded) {
-      historyLoaded = true;
-      void loadHistory().then(() => {
-        // welcome only for a genuinely fresh chat (no restored history)
-        if (messagesEl!.children.length === 0) {
-          const bubble = appendBubble('assistant');
-          bubble.textContent = WELCOME;
-          bubble.dataset.welcome = 'true';
-          messagesEl!.scrollTop = messagesEl!.scrollHeight;
-        }
-      });
-    }
-    inputEl.focus();
-  }
-
-  function closeChat() {
-    panel!.classList.add('hidden');
-    panel!.classList.remove('flex');
-    launcher!.setAttribute('aria-expanded', 'false');
-    // Closing the popup ends the session: the panel empties, the thread expires
-    // (cookie + marker), so the next open is a brand-new conversation, both
-    // in this tab and on any later visit (server-side TTL backstops restores).
-    messagesEl!.innerHTML = '';
-    historyLoaded = false;
-    restingEl.classList.add('hidden');
-    sessionStorage.removeItem('agent_thread');
-    document.cookie = 'agent_thread=; Max-Age=0; path=/';
+  function el(id: string): HTMLElement {
+    return document.getElementById(id)!;
   }
 
   /** Pin the panel to the newest message (readers can always scroll back up). */
-  function scrollToBottom() {
-    messagesEl!.scrollTop = messagesEl!.scrollHeight;
+  function scrollToBottom(messagesEl: HTMLElement) {
+    messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
-  function appendBubble(role: 'user' | 'assistant'): HTMLDivElement {
+  function appendBubble(messagesEl: HTMLElement, role: 'user' | 'assistant'): HTMLDivElement {
     const wrap = document.createElement('div');
     wrap.className = role === 'user' ? 'flex justify-end' : 'flex justify-start';
     const bubble = document.createElement('div');
@@ -142,15 +109,15 @@
         ? 'max-w-[85%] px-3 py-2 rounded-2xl bg-primary-600 text-white text-sm whitespace-pre-wrap'
         : 'max-w-[85%] px-3 py-2 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white text-sm whitespace-pre-wrap';
     wrap.appendChild(bubble);
-    messagesEl!.appendChild(wrap);
+    messagesEl.appendChild(wrap);
     return bubble;
   }
 
-  function appendCards(products: any[]) {
+  function appendCards(messagesEl: HTMLElement, products: any[]) {
     for (const p of products) {
       const card = document.createElement('a');
-      // affiliateUrl when present; never a dead link, fall back to the
-      // site's own product page (same convention as the Threads caption)
+      // affiliateUrl when present; never a dead link, fall back to the site's
+      // own product page (same convention as the Threads caption)
       card.href = p.affiliateUrl || `/products/${encodeURIComponent(p.id)}/`;
       card.target = p.affiliateUrl ? '_blank' : '_self';
       card.rel = 'sponsored noopener noreferrer';
@@ -174,14 +141,80 @@
       meta.textContent = [p.category, p.rating && `⭐ ${p.rating}`].filter(Boolean).join(' · ');
       body.append(title, meta);
       card.appendChild(body);
-      messagesEl!.appendChild(card);
+      messagesEl.appendChild(card);
     }
-    messagesEl!.scrollTop = messagesEl!.scrollHeight;
   }
 
-  function showResting(text: string) {
-    restingEl.textContent = text;
-    restingEl.classList.remove('hidden');
+  /** Re-render the whole conversation from the store (after remount). */
+  function renderAll(messagesEl: HTMLElement, restingEl: HTMLElement) {
+    messagesEl.innerHTML = '';
+    for (const turn of store.turns) {
+      if (turn.products?.length) {
+        appendCards(messagesEl, turn.products);
+        continue;
+      }
+      const bubble = appendBubble(messagesEl, turn.role);
+      bubble.textContent = turn.content;
+      if (turn.welcome) bubble.dataset.welcome = 'true';
+    }
+    restingEl.classList.toggle('hidden', !store.resting);
+    if (store.resting) restingEl.textContent = 'Our assistant is resting today.';
+    scrollToBottom(messagesEl);
+  }
+
+  /**
+   * One chat thread per browser session. sessionStorage is the per-tab marker:
+   * if this tab has no thread yet, we expire any signed cookie left by an older
+   * session so the server mints a brand-new conversation on the first message.
+   * (No extra request needed: the first real POST bootstraps for free.)
+   */
+  function beginSession() {
+    if (sessionStorage.getItem('agent_thread')) return;
+    document.cookie = 'agent_thread=; Max-Age=0; path=/';
+  }
+
+  /** After a bootstrapping POST, remember this session's thread. */
+  function rememberThread(res: Response) {
+    if (sessionStorage.getItem('agent_thread')) return;
+    const signed = /agent_thread=([^;]*)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+    if (signed) sessionStorage.setItem('agent_thread', signed);
+  }
+
+  function closeChat() {
+    const panel = el('agent-panel');
+    panel.classList.add('hidden');
+    panel.classList.remove('flex');
+    el('agent-launcher').setAttribute('aria-expanded', 'false');
+    // Closing the popup ends the session: the log clears, the thread expires
+    // (cookie + marker), so the next open is a brand-new conversation.
+    store.turns = [];
+    store.resting = false;
+    store.historyLoaded = false;
+    saveStore();
+    sessionStorage.removeItem('agent_thread');
+    document.cookie = 'agent_thread=; Max-Age=0; path=/';
+    el('agent-messages').innerHTML = '';
+    el('agent-resting').classList.add('hidden');
+  }
+
+  function openChat() {
+    const panel = el('agent-panel');
+    panel.classList.remove('hidden');
+    panel.classList.add('flex');
+    el('agent-launcher').setAttribute('aria-expanded', 'true');
+    const messagesEl = el('agent-messages');
+    if (!store.historyLoaded) {
+      store.historyLoaded = true;
+      void loadHistory().then(() => {
+        // welcome only for a genuinely fresh chat (no restored history)
+        if (store.turns.length === 0) {
+          store.turns.push({ role: 'assistant', content: WELCOME, welcome: true });
+          saveStore();
+          renderAll(messagesEl, el('agent-resting'));
+        }
+      });
+    }
+    el('agent-input').focus();
   }
 
   async function loadHistory() {
@@ -189,19 +222,22 @@
       const res = await fetch('/api/agent/', { headers: { Accept: 'application/json' } });
       const { messages } = await res.json();
       for (const m of messages ?? []) {
-        if (m.role === 'user') appendBubble('user').textContent = m.content;
-        else if (m.content) appendBubble('assistant').textContent = m.content;
+        if (m.role === 'user') store.turns.push({ role: 'user', content: m.content });
+        else if (m.content) store.turns.push({ role: 'assistant', content: m.content });
       }
-      messagesEl!.scrollTop = messagesEl!.scrollHeight;
+      if (store.turns.length > 0) saveStore();
     } catch {}
   }
 
   async function send(message: string) {
-    appendBubble('user').textContent = message;
-    scrollToBottom();
-    const bubble = appendBubble('assistant');
-    bubble.textContent = '…';
-    scrollToBottom();
+    const messagesEl = el('agent-messages');
+    const restingEl = el('agent-resting');
+
+    store.turns.push({ role: 'user', content: message });
+    const assistantTurn: Turn = { role: 'assistant', content: '…' };
+    store.turns.push(assistantTurn);
+    saveStore();
+    renderAll(messagesEl, restingEl);
 
     try {
       const res = await fetch('/api/agent/', {
@@ -217,18 +253,23 @@
       }
       if (res.status === 429) {
         const data = await res.json().catch(() => ({}));
-        bubble.textContent = (data as any).error ?? 'Too fast, give it a moment.';
+        assistantTurn.content = (data as any).error ?? 'Too fast, give it a moment.';
+        saveStore();
+        renderAll(messagesEl, restingEl);
         return;
       }
       rememberThread(res);
       if (!res.ok) {
-        bubble.textContent = 'Assistant hiccuped. Try again.';
+        assistantTurn.content = 'Assistant hiccuped. Try again.';
+        saveStore();
+        renderAll(messagesEl, restingEl);
         return;
       }
 
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      let streamed = '';
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -241,47 +282,72 @@
           let event: any;
           try { event = JSON.parse(json); } catch { continue; }
           if (event.type === 'token') {
-            bubble.textContent = (bubble.textContent === '…' ? '' : bubble.textContent) + event.content;
-            messagesEl!.scrollTop = messagesEl!.scrollHeight;
+            streamed += event.content;
+            assistantTurn.content = streamed;
+            saveStore();
+            renderAll(messagesEl, restingEl);
           } else if (event.type === 'done') {
             if (event.resting) {
-              bubble.textContent = '';
-              showResting(event.content || 'Our assistant is resting today.');
+              assistantTurn.content = '';
+              store.resting = true;
+              saveStore();
+              renderAll(messagesEl, restingEl);
               return;
             }
-            if (event.products?.length) appendCards(event.products);
+            if (event.products?.length) assistantTurn.products = event.products;
+            saveStore();
+            renderAll(messagesEl, restingEl);
           } else if (event.type === 'error') {
-            bubble.textContent = event.content ?? 'Assistant hiccuped.';
+            assistantTurn.content = event.content ?? 'Assistant hiccuped.';
+            saveStore();
+            renderAll(messagesEl, restingEl);
           }
         }
       }
     } catch {
-      bubble.textContent = 'Connection failed. Try again.';
+      assistantTurn.content = 'Connection failed. Try again.';
+      saveStore();
+      renderAll(messagesEl, restingEl);
     }
   }
 
   function setup() {
-    if (launcher!.dataset.agentBound === 'true') return;
-    launcher!.dataset.agentBound = 'true';
+    const launcher = el('agent-launcher');
+    if (launcher.dataset.agentBound === 'true') {
+      // remount (view transition): restore the log into the fresh panel
+      renderAll(el('agent-messages'), el('agent-resting'));
+      return;
+    }
+    launcher.dataset.agentBound = 'true';
 
+    loadStore();
     beginSession();
-    launcher!.addEventListener('click', () => {
-      panel!.classList.contains('hidden') ? openChat() : closeChat();
+    renderAll(el('agent-messages'), el('agent-resting'));
+
+    launcher.addEventListener('click', () => {
+      const panel = el('agent-panel');
+      panel.classList.contains('hidden') ? openChat() : closeChat();
     });
-    closeBtn!.addEventListener('click', closeChat);
+    el('agent-close').addEventListener('click', closeChat);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') closeChat();
     });
-    formEl!.addEventListener('submit', (e) => {
+    const form = el('agent-form') as HTMLFormElement;
+    const input = el('agent-input') as HTMLInputElement;
+    const sendBtn = el('agent-send') as HTMLButtonElement;
+    form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const message = inputEl.value.trim();
+      const message = input.value.trim();
       if (!message) return;
-      inputEl.value = '';
-      sendEl!.disabled = true;
-      send(message).finally(() => { sendEl!.disabled = false; inputEl.focus(); });
+      input.value = '';
+      sendBtn.disabled = true;
+      send(message).finally(() => {
+        sendBtn.disabled = false;
+        input.focus();
+      });
     });
     // keep the newest message in view while typing, too
-    inputEl.addEventListener('input', scrollToBottom);
+    input.addEventListener('input', () => scrollToBottom(el('agent-messages')));
     // nav entry points (and anything else) can request the chat open
     document.addEventListener('agent-chat:open', openChat);
     window.openAgentChat = openChat;

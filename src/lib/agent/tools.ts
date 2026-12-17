@@ -22,8 +22,6 @@ export type AgentToolImpls = {
 };
 
 const MAX_SEARCH_RESULTS = 6;
-/** Shoppers expect at least this many picks when the catalog has them. */
-const MIN_RESULTS = 4;
 const MAX_COMPARE_RESULTS = 4;
 
 /** Parses a price string like '₹ 29,990' into a number; 0 when unparseable. */
@@ -68,34 +66,33 @@ export function createAgentTools(db: D1Like): AgentToolImpls {
     async searchProducts({ query, category, maxBudget }): Promise<PublicProduct[]> {
       const all = await getProducts(db);
 
-      // Budget is a ranking preference, not a hard cut: in-budget items sort
-      // first, but an over-budget keyword match beats an empty result page.
-      const budgetPriority = (price: string) => (maxBudget == null || parsePrice(price) <= maxBudget ? 0 : 1);
-
+      // Ranking: rating first, then cheaper (better deals first when equal).
       const rank = (list: typeof all) =>
         [...list]
-          .sort(
-            (a, b) =>
-              budgetPriority(a.price) - budgetPriority(b.price) ||
-              ratingValue(b.rating) - ratingValue(a.rating) ||
-              parsePrice(a.price) - parsePrice(b.price),
-          )
+          .sort((a, b) => ratingValue(b.rating) - ratingValue(a.rating) || parsePrice(a.price) - parsePrice(b.price))
           .slice(0, MAX_SEARCH_RESULTS)
           .map(getPublicProduct);
 
-      // Keyword stays a hard filter (results must be relevant); the category
-      // relaxes when it matches nothing, which is how routers invent them.
-      const matches = (p: any, withCategory: boolean) => {
+      const matches = (p: any, opts: { withBudget?: boolean; withCategory?: boolean }) => {
         if (query && !titleMatches(p.title, query)) return false;
-        if (withCategory && category && norm(p.category) !== norm(category)) return false;
+        if (opts.withBudget && maxBudget != null && parsePrice(p.price) > maxBudget) return false;
+        if (opts.withCategory && category && norm(p.category) !== norm(category)) return false;
         return true;
       };
 
-      const withBoth = rank(all.filter((p) => matches(p, true)));
-      if (withBoth.length >= MIN_RESULTS) return withBoth;
-
-      const keywordOnly = rank(all.filter((p) => matches(p, false)));
-      return keywordOnly.length > withBoth.length ? keywordOnly : withBoth;
+      // A stated budget is a HARD filter (we never show over-budget products,
+      // and prices are never displayed, so over-budget items would be
+      // meaningless to the visitor). Relax only when strict finds nothing:
+      // drop the budget, then the category. The keyword is never dropped.
+      for (const opts of [
+        { withBudget: true, withCategory: true },
+        { withBudget: false, withCategory: true },
+        { withBudget: false, withCategory: false },
+      ]) {
+        const results = rank(all.filter((p) => matches(p, opts)));
+        if (results.length > 0) return results;
+      }
+      return [];
     },
 
     async getProductDetails(id: string): Promise<PublicProduct | null> {
