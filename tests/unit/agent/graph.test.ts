@@ -54,7 +54,11 @@ describe('buildAgentGraph routing', () => {
       'I need headphones',
     );
     expect(result.intent).toBe('recommend');
-    expect(result.products).toHaveLength(2);
+    // the keyword matches are in there, and search fills toward 4 results
+    const ids = result.products.map((p: any) => p.id);
+    expect(ids).toContain('h1001');
+    expect(ids).toContain('h1002');
+    expect(ids.length).toBeGreaterThanOrEqual(2);
     expect(result.products.every((p: any) => !('price' in p))).toBe(true);
   });
 
@@ -143,7 +147,8 @@ describe('hallucination guard', () => {
     const answerText = String(result.messages.at(-1)?.content);
     expect(answerText).toContain('PRODUCT-XYZ');
     // ...but the structured payload the client renders only contains real ones.
-    expect(result.products.map((p: any) => p.id)).toEqual(['h1001', 'h1002']);
+    expect(result.products.map((p: any) => p.id)).toContain('h1001');
+    expect(result.products.map((p: any) => p.id)).toContain('h1002');
     expect(result.products.some((p: any) => String(p.title).includes('PRODUCT-XYZ'))).toBe(false);
   });
 });

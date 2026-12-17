@@ -4,7 +4,7 @@ import type { D1Like } from './tools';
 /**
  * The Groq free account's limits are shared by every visitor, so per-IP limits
  * aren't enough. One chat turn costs 2 calls (router + answer). The free tier's
- * real per-model ceiling is ~100 requests/day — the cap stays safely under it
+ * real per-model ceiling is ~100 requests/day, the cap stays safely under it
  * so visitors see the graceful resting message instead of provider 429s.
  */
 export const GROQ_DAILY_CAP = 150;
@@ -62,7 +62,7 @@ export async function checkSessionThrottle(db: D1Like, threadId: string): Promis
 }
 
 /**
- * Per-IP daily cap — the guard that actually matters. A client that omits its
+ * Per-IP daily cap, the guard that actually matters. A client that omits its
  * cookie gets a fresh thread (and a fresh throttle key) on every request, so
  * thread-level throttles can't stop a cookie-less drain of the shared budget.
  * Keyed on IP, resets every 24h window via checkRateLimit's windowing.
@@ -84,7 +84,7 @@ export async function releaseGroqBudget(db: D1Like, n = 1): Promise<void> {
 }
 
 /**
- * Per-session (per-conversation) limits. A session is one chat thread — a new
+ * Per-session (per-conversation) limits. A session is one chat thread, a new
  * visit starts a brand-new thread, so a visitor can never coast on an old
  * budget: their allowance resets with their session.
  */
@@ -96,7 +96,7 @@ export async function checkSessionDaily(db: D1Like, threadId: string, max = SESS
 }
 
 /**
- * Minimum spacing between messages from one session — the delay that keeps the
+ * Minimum spacing between messages from one session, the delay that keeps the
  * shared free-tier quota survivable. Returns seconds to wait, or null when the
  * message may proceed. 0 disables the delay (deterministic e2e).
  */

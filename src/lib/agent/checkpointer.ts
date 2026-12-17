@@ -3,7 +3,7 @@ import type { Checkpoint, CheckpointMetadata, CheckpointTuple, PendingWrite } fr
 import type { RunnableConfig } from '@langchain/core/runnables';
 import type { D1Like } from './tools';
 
-/** Keep only the newest few checkpoints per thread — each row carries the whole
+/** Keep only the newest few checkpoints per thread, each row carries the whole
  * serialized message list, so unbounded retention grows quadratically. */
 const MAX_CHECKPOINTS_PER_THREAD = 3;
 /** Threads quiet for this long are swept (every visitor's transcript is not kept forever). */
@@ -11,7 +11,7 @@ const THREAD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Persists LangGraph checkpoints to D1 so a conversation survives worker
- * restarts and different isolates — the difference between a real memoryful
+ * restarts and different isolates, the difference between a real memoryful
  * agent and a stateless one-shot call. One row per checkpoint, newest wins.
  *
  * Serialization reuses LangGraph's own serde (borrowed off a MemorySaver): the
@@ -24,7 +24,7 @@ export function createD1Checkpointer(db: D1Like): BaseCheckpointSaver {
 
 /**
  * DDL runs at most once per isolate (same pattern as budget.ts / rate-limit.ts)
- * — not on every single checkpoint write.
+ *, not on every single checkpoint write.
  */
 let _tableEnsured = false;
 
@@ -110,7 +110,7 @@ class D1CheckpointSaver extends BaseCheckpointSaver {
         (SELECT checkpoint_id FROM langgraph_checkpoints WHERE thread_id = ?)`)
       .bind(threadId, ns, threadId).run();
 
-    // Opportunistic global sweep (~1% of puts) — stale threads leave D1 for good.
+    // Opportunistic global sweep (~1% of puts), stale threads leave D1 for good.
     if (Math.random() < 0.01) {
       await this.sweepOldThreads(THREAD_TTL_MS);
     }
@@ -180,7 +180,7 @@ class D1CheckpointSaver extends BaseCheckpointSaver {
     const metaParsed = JSON.parse(row.metadata_json as string);
     const metadata = await this.decode(metaParsed.type, metaParsed.data);
 
-    // Pending writes for THIS checkpoint only — the loop expects the
+    // Pending writes for THIS checkpoint only, the loop expects the
     // [taskId, channel, value] tuple shape LangGraph's MemorySaver returns.
     const writeRows = await this.db
       .prepare('SELECT task_id, channel, value_json FROM langgraph_writes WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ? ORDER BY idx ASC')

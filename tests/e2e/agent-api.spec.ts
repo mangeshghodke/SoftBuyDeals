@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
  * HTTP contract for the LangGraph assistant endpoint. Runs against the dev
  * server with AGENT_STUB=1 (set in playwright.config.ts webServer) so
  * responses are deterministic and no Groq quota is consumed. Uses the request
- * fixture only — no browser needed; the UI flow is covered by agent-ui.spec.ts.
+ * fixture only, no browser needed; the UI flow is covered by agent-ui.spec.ts.
  *
  * Requires CLOUDFLARE_API_TOKEN exported in the shell (the AI binding's dev
  * session needs it): export $(grep CLOUDFLARE_API_TOKEN .env.production)
@@ -16,7 +16,7 @@ import { expect, test } from '@playwright/test';
 
 let ipCounter = 100;
 // fresh per file-load (each Playwright worker process has its own value), so
-// IPs never collide across parallel workers or across repeated test runs —
+// IPs never collide across parallel workers or across repeated test runs -
 // the per-IP daily quota state in D1 is per test-run, not polluted.
 const ipSalt = Math.floor(Math.random() * 256);
 
@@ -121,7 +121,7 @@ test('the 11th message in a minute from one thread is throttled 429', async ({ r
 });
 
 test('a cookie-less client is blocked after the per-IP daily quota', async ({ request }) => {
-  // A client that omits its cookie gets a fresh thread each request — thread
+  // A client that omits its cookie gets a fresh thread each request, thread
   // throttles alone can't stop it draining the shared Groq budget. The daily
   // per-IP cap (25) can.
   const ip = nextIp();

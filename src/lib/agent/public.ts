@@ -3,7 +3,7 @@ import type { Product } from '../db';
 /**
  * The product shape the recommendation agent is allowed to expose publicly.
  * Prices (price/originalPrice) are deliberately absent: this site hides them
- * publicly. Tools may use prices internally for ranking/filtering — this type
+ * publicly. Tools may use prices internally for ranking/filtering, this type
  * is the only thing that crosses into the API response and the UI.
  */
 export type PublicProduct = {

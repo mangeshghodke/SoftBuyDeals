@@ -47,6 +47,10 @@ const catalog: Product[] = [
   product({ id: 'n3001', title: 'Cotton Socks 6 Pairs', price: '₹ 299', rating: '3.8 out of 5.0', category: 'Apparel' }),
   product({ id: 'n3002', title: 'Running Shoes Mesh', price: '₹ 1,299', rating: '4.0 out of 5.0', category: 'Apparel' }),
   product({ id: 'n3003', title: 'Bluetooth Speaker Portable', price: '₹ 1,799', rating: '4.2 out of 5.0', category: 'Speakers' }),
+  product({ id: 'w4001', title: 'Wireless Earbuds Bass Buds', price: '₹ 1,999', rating: '4.0 out of 5.0', category: 'Electronics' }),
+  product({ id: 'w4002', title: 'Wireless Keyboard and Mouse Combo', price: '₹ 1,499', rating: '4.1 out of 5.0', category: 'Computers & Accessories' }),
+  product({ id: 'w4003', title: 'Wireless Charger Pad 15W', price: '₹ 1,299', rating: '4.4 out of 5.0', category: 'Electronics' }),
+  product({ id: 'w4004', title: 'Wireless Security Camera HD', price: '₹ 2,999', rating: '4.6 out of 5.0', category: 'Electronics' }),
 ];
 
 describe('createAgentTools', () => {
@@ -63,10 +67,13 @@ describe('createAgentTools', () => {
     const tools = createAgentTools(fakeDb(catalog) as any);
 
     const byCategory = await tools.searchProducts({ category: 'electronics' });
-    expect(byCategory.map((p) => p.id).sort()).toEqual(['h1001', 'h1002', 'h1003']);
+    expect(byCategory.map((p) => p.id).sort()).toEqual(['h1001', 'h1002', 'h1003', 'w4001', 'w4003', 'w4004']);
 
+    // in-budget matches rank FIRST; over-budget same-category items follow so
+    // the page still fills toward 4 results
     const byBudget = await tools.searchProducts({ category: 'electronics', maxBudget: 2500 });
-    expect(byBudget.map((p) => p.id).sort()).toEqual(['h1001', 'h1002']);
+    expect(byBudget.slice(0, 4).map((p) => p.id).sort()).toEqual(['h1001', 'h1002', 'w4001', 'w4003']);
+    expect(byBudget.map((p) => p.id)).toContain('h1003');
   });
 
   test('searchProducts ranks by rating within results', async () => {
@@ -86,6 +93,32 @@ describe('createAgentTools', () => {
   test('searchProducts returns empty array when nothing matches', async () => {
     const tools = createAgentTools(fakeDb(catalog) as any);
     expect(await tools.searchProducts({ query: 'zzzznomatch' })).toEqual([]);
+  });
+
+  test('singular and plural query words match the same products', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    const plural = await tools.searchProducts({ query: 'headphones' });
+    const singular = await tools.searchProducts({ query: 'headphone' });
+    expect(plural.map((p) => p.id)).toEqual(singular.map((p) => p.id));
+    expect(plural.length).toBeGreaterThan(0);
+  });
+
+  test('a budget that matches nothing relaxes the price filter instead of returning empty', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    // every headphones product costs more than 2000, but the visitor asked for
+    // 4 results if any exist, the price cap relaxes before giving up
+    const results = await tools.searchProducts({ query: 'headphones', maxBudget: 100 });
+    expect(results.length).toBeGreaterThanOrEqual(3);
+    expect(results.every((p) => p.title.toLowerCase().includes('headphone'))).toBe(true);
+  });
+
+  test('search fills toward 4 results, in-budget matches first', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    const results = await tools.searchProducts({ query: 'wireless', maxBudget: 2000 });
+    // only 3 in-budget matches exist; the 4th+ come from the same keyword over
+    // budget (budget is a ranking preference, not an empty-page guarantee)
+    expect(results.length).toBeGreaterThanOrEqual(4);
+    expect(results.slice(0, 3).map((p) => p.id).sort()).toEqual(['w4001', 'w4002', 'w4003']);
   });
 
   test('getProductDetails returns public shape for an existing id', async () => {

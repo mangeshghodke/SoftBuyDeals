@@ -21,7 +21,7 @@ export function createGroqModels(apiKey: string): { router: BaseChatModel; answe
 
 /**
  * Graph state: the conversation, plus the shopping slots the router fills and
- * the products tools found. `products` is what the API returns to the client —
+ * the products tools found. `products` is what the API returns to the client -
  * and it only ever contains real tool results, never LLM text.
  */
 export const AgentState = Annotation.Root({
@@ -81,7 +81,7 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
 
   async function compare(state: typeof AgentState.State) {
     const args = (state.args ?? {}) as RouterArgs;
-    // On a first turn the router can't know ids — resolve them via search.
+    // On a first turn the router can't know ids, resolve them via search.
     let ids = args.ids ?? [];
     if (ids.length === 0 && args.query) {
       const matches = await tools.searchProducts({ query: args.query });
@@ -94,7 +94,8 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
   async function productDetail(state: typeof AgentState.State) {
     const args = (state.args ?? {}) as RouterArgs;
     const id = args.ids?.[0];
-    // Fall back to the best search match when no id was extracted.
+    // Fall back to the best search match when no id was extracted. Only the
+    // single best match is kept here (unlike recommend, detail is one product).
     const product = id
       ? await tools.getProductDetails(id)
       : (await tools.searchProducts({ query: args.query }))[0] ?? null;
@@ -111,7 +112,7 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
     // message so history stays a clean conversation (no protocol JSON
     // leaking into the transcript the visitor sees on reload).
     const grounding = state.products.length
-      ? `Tool results — discuss ONLY these products, with their links:\n${JSON.stringify(state.products)}`
+      ? `Tool results, discuss ONLY these products, with their links:\n${JSON.stringify(state.products)}`
       : 'Tool results: no products were found for the request.';
     const stream = await answerModel.stream([
       { role: 'system', content: ANSWER_SYSTEM_PROMPT },

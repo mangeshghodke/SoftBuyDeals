@@ -21,7 +21,7 @@ import { scrubPrices } from '../../lib/agent/sanitize';
 
 const MAX_MESSAGE_CHARS = 500;
 const RESTING_MESSAGE =
-  'Our assistant is resting today — it has answered a lot of queries! Browse the deals meanwhile and come back tomorrow.';
+  'Our assistant is resting today, it has answered a lot of queries! Browse the deals meanwhile and come back tomorrow.';
 
 /** SSE event frame. */
 function sseEvent(payload: Record<string, unknown>): string {
@@ -57,7 +57,7 @@ function clientIp(request: Request, clientAddress?: string): string {
 }
 
 /**
- * POST /api/agent/ — one shopping-assistant turn, streamed as SSE.
+ * POST /api/agent/, one shopping-assistant turn, streamed as SSE.
  *
  * Order matters: cookie gate → length check → per-IP quota (a cookie-less
  * client gets a fresh thread each request, so thread throttles alone can't
@@ -79,7 +79,7 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
 
   // 1. Thread identity: a missing OR EXPIRED cookie is bootstrapped into a brand
   // new conversation (every new session = empty history); only a forged
-  // signature is rejected. The thread id is ALWAYS the bare uuid — the cookie
+  // signature is rejected. The thread id is ALWAYS the bare uuid, the cookie
   // carries id + issue time + signature.
   const sessionTtlMs = numCfg('AGENT_SESSION_TTL_MS', SESSION_TTL_MS);
   let threadId: string;
@@ -124,7 +124,7 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
     });
   }
 
-  // 3. Per-IP daily quota — the guard that actually stops a budget drain.
+  // 3. Per-IP daily quota, the guard that actually stops a budget drain.
   const ip = clientIp(request, clientAddress);
   if (!(await checkIpDaily(db, ip, IP_DAILY_CAP))) {
     return new Response(JSON.stringify({ error: 'Daily chat limit reached for today. Come back tomorrow!' }), {
@@ -145,18 +145,18 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
   const cooldownMs = numCfg('AGENT_SESSION_COOLDOWN_MS', SESSION_COOLDOWN_MS);
   const wait = await checkSessionCooldown(db, threadId, cooldownMs);
   if (wait != null) {
-    return new Response(JSON.stringify({ error: `Give me a few seconds — your next answer is ready in ~${wait}s.` }), {
+    return new Response(JSON.stringify({ error: `Give me a few seconds, your next answer is ready in ~${wait}s.` }), {
       status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': String(wait) },
     });
   }
   if (await checkSessionThrottle(db, threadId)) {
-    return new Response(JSON.stringify({ error: 'Slow down a sec — too many messages.' }), {
+    return new Response(JSON.stringify({ error: 'Slow down a sec, too many messages.' }), {
       status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '60' },
     });
   }
 
   // 5. Global Groq budget (2 calls per turn: router + answer). Stub mode never
-  // calls Groq, so it must not consume the real quota — otherwise e2e runs eat
+  // calls Groq, so it must not consume the real quota, otherwise e2e runs eat
   // the production budget and the tests themselves trip the resting path.
   if (!stubMode) {
     const budget = await checkGroqBudget(db);
@@ -183,7 +183,7 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
     );
   } catch (err) {
     console.error('agent graph build failed:', err);
-    await releaseGroqBudget(db, 2); // nothing was spent — give the slots back
+    await releaseGroqBudget(db, 2); // nothing was spent, give the slots back
     return new Response(JSON.stringify({ error: 'Assistant unavailable. Try again later.' }), {
       status: 500, headers: { 'Content-Type': 'application/json' },
     });
@@ -193,7 +193,7 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
   const encoder = new TextEncoder();
 
   // 7. Stream tokens from the answer node (prices scrubbed server-side), then
-  // one done event with the products found (from state — never from LLM text).
+  // one done event with the products found (from state, never from LLM text).
   let aborted = false;
   const body = new ReadableStream({
     async start(controller) {
@@ -248,12 +248,12 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
   return res;
 };
 
-/** GET /api/agent/ — prior messages for reload rehydration (real turns only). */
+/** GET /api/agent/, prior messages for reload rehydration (real turns only). */
 export const GET: APIRoute = async ({ cookies }) => {
   const db = env.DB;
   const secret = env.SESSION_SECRET as string;
   const existing = cookies.get('agent_thread')?.value;
-  // A stale cookie's history is never served — the fresh session starts empty.
+  // A stale cookie's history is never served, the fresh session starts empty.
   const verified = existing ? verifyThreadId(existing, secret, numCfg('AGENT_SESSION_TTL_MS', SESSION_TTL_MS)) : null;
   const threadId = verified && !verified.stale ? verified.id : null;
 
@@ -267,7 +267,7 @@ export const GET: APIRoute = async ({ cookies }) => {
     const checkpointer = createD1Checkpointer(db);
     const tuple = await checkpointer.getTuple({ configurable: { thread_id: threadId } });
     // Deserialized messages may be class instances (getType) or plain objects
-    // (role/_getType) depending on the serde roundtrip — accept all shapes.
+    // (role/_getType) depending on the serde roundtrip, accept all shapes.
     const raw = (tuple?.checkpoint as any)?.channel_values?.messages ?? [];
     const messages = raw
       .map((m: any) => {

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 /**
  * UI flow for the floating AI shopping-assistant chat (mounted on every page,
  * opened from the "Ask AI" nav button or the corner launcher). Browser-based
- * like ui-regressions.spec.ts — needs chromium (not installable on some newer
+ * like ui-regressions.spec.ts, needs chromium (not installable on some newer
  * Ubuntu versions; see ledger). Runs with AGENT_STUB=1 + AGENT_STUB_INTENT=recommend
  * (wired in playwright.config.ts) so responses are deterministic.
  */
@@ -27,7 +27,7 @@ test('the chat popup is available from the homepage and opens from the nav', asy
 });
 
 test('the corner launcher opens the chat and a reply streams with product cards', async ({ page }) => {
-  await page.goto('/products/'); // any page — the widget is global
+  await page.goto('/products/'); // any page, the widget is global
 
   await page.locator('#agent-launcher').click();
   await expect(page.locator('#agent-panel')).toBeVisible();
@@ -38,7 +38,7 @@ test('the corner launcher opens the chat and a reply streams with product cards'
   await expect(page.getByText('recommend headphones').first()).toBeVisible();
 
   // product cards render from the structured state payload, each with a
-  // working link (affiliate URL — stub mode uses the live catalog)
+  // working link (affiliate URL, stub mode uses the live catalog)
   const cards = page.locator('#agent-messages a[href*="/dp/"], #agent-messages a[href^="/products/"]');
   await expect(cards.first()).toBeVisible({ timeout: 15_000 });
   expect(await cards.count()).toBeGreaterThanOrEqual(1);

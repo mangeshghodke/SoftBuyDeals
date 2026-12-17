@@ -74,12 +74,12 @@
 
   // Shown when a chat opens empty, so first-time visitors know what this is.
   const WELCOME =
-    "👋 Hi! I'm the SoftBuyDeals shopping assistant. Tell me what you need — like “wireless headphones for the gym” or “a gift under ₹2000” — and I'll pick real products from our deals list.";
+    "👋 Hi! I'm the SoftBuyDeals shopping assistant. Tell me what you need, like “wireless headphones for the gym” or “a gift under ₹2000”, and I'll pick real products from our deals list.";
 
   /**
    * One chat thread per browser session. sessionStorage is the per-tab marker:
    * if this tab has no thread yet, we expire any signed cookie left by an older
-   * session so the server mints a brand-new conversation on the first message —
+   * session so the server mints a brand-new conversation on the first message -
    * every new session starts with empty history instead of inheriting an old
    * one. (No extra request needed: the first real POST bootstraps for free.)
    */
@@ -119,13 +119,18 @@
     panel!.classList.remove('flex');
     launcher!.setAttribute('aria-expanded', 'false');
     // Closing the popup ends the session: the panel empties, the thread expires
-    // (cookie + marker), so the next open is a brand-new conversation — both
+    // (cookie + marker), so the next open is a brand-new conversation, both
     // in this tab and on any later visit (server-side TTL backstops restores).
     messagesEl!.innerHTML = '';
     historyLoaded = false;
     restingEl.classList.add('hidden');
     sessionStorage.removeItem('agent_thread');
     document.cookie = 'agent_thread=; Max-Age=0; path=/';
+  }
+
+  /** Pin the panel to the newest message (readers can always scroll back up). */
+  function scrollToBottom() {
+    messagesEl!.scrollTop = messagesEl!.scrollHeight;
   }
 
   function appendBubble(role: 'user' | 'assistant'): HTMLDivElement {
@@ -144,7 +149,7 @@
   function appendCards(products: any[]) {
     for (const p of products) {
       const card = document.createElement('a');
-      // affiliateUrl when present; never a dead link — fall back to the
+      // affiliateUrl when present; never a dead link, fall back to the
       // site's own product page (same convention as the Threads caption)
       card.href = p.affiliateUrl || `/products/${encodeURIComponent(p.id)}/`;
       card.target = p.affiliateUrl ? '_blank' : '_self';
@@ -193,8 +198,10 @@
 
   async function send(message: string) {
     appendBubble('user').textContent = message;
+    scrollToBottom();
     const bubble = appendBubble('assistant');
     bubble.textContent = '…';
+    scrollToBottom();
 
     try {
       const res = await fetch('/api/agent/', {
@@ -203,14 +210,14 @@
         body: JSON.stringify({ message }),
       });
       if (res.status === 401) {
-        // expired/invalid thread cookie — one reload bootstraps a fresh one
+        // expired/invalid thread cookie, one reload bootstraps a fresh one
         sessionStorage.removeItem('agent_thread');
         window.location.reload();
         return;
       }
       if (res.status === 429) {
         const data = await res.json().catch(() => ({}));
-        bubble.textContent = (data as any).error ?? 'Too fast — give it a moment.';
+        bubble.textContent = (data as any).error ?? 'Too fast, give it a moment.';
         return;
       }
       rememberThread(res);
@@ -273,6 +280,8 @@
       sendEl!.disabled = true;
       send(message).finally(() => { sendEl!.disabled = false; inputEl.focus(); });
     });
+    // keep the newest message in view while typing, too
+    inputEl.addEventListener('input', scrollToBottom);
     // nav entry points (and anything else) can request the chat open
     document.addEventListener('agent-chat:open', openChat);
     window.openAgentChat = openChat;
