@@ -16,7 +16,7 @@ export type D1Like = {
 };
 
 export type AgentToolImpls = {
-  searchProducts(args: { query?: string; category?: string; maxBudget?: number }): Promise<PublicProduct[]>;
+  searchProducts(args: { query?: string; category?: string; maxBudget?: number; originalMessage?: string }): Promise<PublicProduct[]>;
   getProductDetails(id: string): Promise<PublicProduct | null>;
   compareProducts(ids: string[]): Promise<PublicProduct[]>;
 };
@@ -82,13 +82,16 @@ function titleMatches(title: string, query: string): boolean {
  */
 export function createAgentTools(db: D1Like): AgentToolImpls {
   return {
-    async searchProducts({ query, category, maxBudget }): Promise<PublicProduct[]> {
+    async searchProducts({ query, category, maxBudget, originalMessage }): Promise<PublicProduct[]> {
       const all = await getProducts(db);
 
-      // Budget can come from the router (maxBudget arg) or be parsed from the
-      // raw query itself ("under 2000", "below 1500 rupees"). The query parse
-      // is the fallback so a stated budget is never silently ignored.
-      const budget = maxBudget != null ? maxBudget : extractBudgetFromQuery(query ?? '');
+      // Budget can come from the router (maxBudget arg), be parsed from the
+      // keyword query, or - as the last resort - from the original visitor
+      // message (the router may strip "under 2000" out of the keywords).
+      const budget =
+        maxBudget != null
+          ? maxBudget
+          : extractBudgetFromQuery(query ?? '') ?? extractBudgetFromQuery(originalMessage ?? '');
 
       // Ranking: rating first, then cheaper (better deals first when equal).
       const rank = (list: typeof all) =>

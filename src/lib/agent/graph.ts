@@ -71,10 +71,16 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
 
   async function recommend(state: typeof AgentState.State) {
     const args = (state.args ?? {}) as RouterArgs;
+    // The last user message is the original visitor text; the router may have
+    // stripped "under 2000" out of the keywords, so pass it through for the
+    // budget fallback in tools.ts.
+    const last = state.messages[state.messages.length - 1];
+    const originalMessage = typeof last?.content === 'string' ? last.content : '';
     const products = await tools.searchProducts({
       query: args.query,
       category: args.category,
       maxBudget: typeof args.maxBudget === 'number' ? args.maxBudget : undefined,
+      originalMessage,
     });
     return { products };
   }
