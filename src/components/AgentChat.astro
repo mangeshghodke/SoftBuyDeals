@@ -106,6 +106,14 @@
     panel!.classList.add('hidden');
     panel!.classList.remove('flex');
     launcher!.setAttribute('aria-expanded', 'false');
+    // Closing the popup ends the session: the panel empties, the thread expires
+    // (cookie + marker), so the next open is a brand-new conversation — both
+    // in this tab and on any later visit (server-side TTL backstops restores).
+    messagesEl!.innerHTML = '';
+    historyLoaded = false;
+    restingEl.classList.add('hidden');
+    sessionStorage.removeItem('agent_thread');
+    document.cookie = 'agent_thread=; Max-Age=0; path=/';
   }
 
   function appendBubble(role: 'user' | 'assistant'): HTMLDivElement {

@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { signThreadId, verifyThreadId } from '../../../src/lib/agent/thread-cookie';
 
+const HOUR = 60 * 60 * 1000;
+
 describe('signThreadId / verifyThreadId', () => {
   test('round-trips a thread id with the same secret', () => {
     const signed = signThreadId('t9x2k7qa', 'secret-123');
-    expect(verifyThreadId(signed, 'secret-123')).toBe('t9x2k7qa');
+    expect(verifyThreadId(signed, 'secret-123')?.id).toBe('t9x2k7qa');
   });
 
   test('rejects a tampered signature', () => {
@@ -26,5 +28,33 @@ describe('signThreadId / verifyThreadId', () => {
     const signedForOther = signThreadId('aaaaaaaa', 'secret-123');
     const forged = `bbbbbbbb${signedForOther.slice(signedForOther.indexOf('.'))}`;
     expect(verifyThreadId(forged, 'secret-123')).toBeNull();
+  });
+});
+
+describe('session TTL (stale cookies start a fresh chat)', () => {
+  test('a fresh cookie is not stale', () => {
+    const signed = signThreadId('t1', 'secret');
+    expect(verifyThreadId(signed, 'secret', HOUR)?.stale).toBe(false);
+  });
+
+  test('a cookie older than the TTL is reported stale but still authentic', () => {
+    const old = Date.now() - 3 * HOUR;
+    const signed = signThreadId('t1', 'secret', old);
+    const result = verifyThreadId(signed, 'secret', HOUR);
+    expect(result?.id).toBe('t1'); // signature is fine...
+    expect(result?.stale).toBe(true); // ...but the session expired
+  });
+
+  test('without a TTL nothing is ever stale', () => {
+    const old = Date.now() - 100 * HOUR;
+    const signed = signThreadId('t1', 'secret', old);
+    expect(verifyThreadId(signed, 'secret')?.stale).toBe(false);
+  });
+
+  test('a stale cookie with a tampered signature is rejected entirely', () => {
+    const old = Date.now() - 3 * HOUR;
+    const signed = signThreadId('t1', 'secret', old);
+    const tampered = signed.slice(0, -3) + 'abc';
+    expect(verifyThreadId(tampered, 'secret', HOUR)).toBeNull();
   });
 });

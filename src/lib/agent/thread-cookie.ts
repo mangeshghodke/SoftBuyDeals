@@ -3,26 +3,49 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 /**
  * Signs an agent thread id so the chat endpoint can tell a real, server-issued
  * conversation from a forged one — same HMAC pattern as the session cookie in
- * src/lib/session.ts. Thread ids are alphanumeric (see generateShortId), so the
- * first '.' is always the separator.
+ * src/lib/session.ts. The signed value carries the issue time so a session can
+ * EXPIRE: an old cookie starts a fresh conversation instead of resurrecting a
+ * days-old chat (thread ids are alphanumeric, issuedAt is epoch ms — the first
+ * two dots are always the separators).
  */
-export function signThreadId(id: string, secret: string): string {
-  const signature = createHmac('sha256', secret).update(id).digest('hex');
-  return `${id}.${signature}`;
+export function signThreadId(id: string, secret: string, issuedAt: number = Date.now()): string {
+  const signature = createHmac('sha256', secret).update(`${id}.${issuedAt}`).digest('hex');
+  return `${id}.${issuedAt}.${signature}`;
 }
 
-/** Returns the thread id if the cookie is intact and signed with this secret, else null. */
-export function verifyThreadId(signed: string, secret: string): string | null {
-  const dot = signed.indexOf('.');
-  if (dot <= 0 || dot === signed.length - 1) return null;
+export type VerifiedThread = { id: string; stale: boolean };
 
-  const id = signed.slice(0, dot);
-  const provided = signed.slice(dot + 1);
+/**
+ * How long a signed conversation stays resumable. Older cookies are still
+ * authentic but start a FRESH chat — so a visitor who comes back tomorrow never
+ * sees yesterday's transcript. 2 hours keeps normal multi-turn use (page
+ * reloads, navigation) intact while ending sessions that go stale.
+ */
+export const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
-  const expected = createHmac('sha256', secret).update(id).digest('hex');
+/**
+ * Returns the thread id with its staleness, or null when the cookie is forged
+ * or malformed. `stale: true` means: authentic, but older than maxAgeMs — the
+ * caller should start a fresh conversation rather than resume this one.
+ */
+export function verifyThreadId(
+  signed: string,
+  secret: string,
+  maxAgeMs?: number,
+): VerifiedThread | null {
+  const first = signed.indexOf('.');
+  const last = signed.lastIndexOf('.');
+  if (first <= 0 || last <= first || last === signed.length - 1) return null;
+
+  const id = signed.slice(0, first);
+  const issuedAt = Number(signed.slice(first + 1, last));
+  if (!Number.isFinite(issuedAt)) return null;
+
+  const expected = createHmac('sha256', secret).update(`${id}.${issuedAt}`).digest('hex');
+  const provided = signed.slice(last + 1);
   if (expected.length !== provided.length) return null;
+  if (!timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(provided, 'utf8'))) return null;
 
-  const a = Buffer.from(expected, 'utf8');
-  const b = Buffer.from(provided, 'utf8');
-  return timingSafeEqual(a, b) ? id : null;
+  const stale = maxAgeMs == null ? false : Date.now() - issuedAt > maxAgeMs;
+  return { id, stale };
 }

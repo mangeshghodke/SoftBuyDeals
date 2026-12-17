@@ -16,7 +16,7 @@ import {
   SESSION_DAILY_CAP,
   SESSION_COOLDOWN_MS,
 } from '../../lib/agent/budget';
-import { signThreadId, verifyThreadId } from '../../lib/agent/thread-cookie';
+import { signThreadId, verifyThreadId, SESSION_TTL_MS } from '../../lib/agent/thread-cookie';
 import { scrubPrices } from '../../lib/agent/sanitize';
 
 const MAX_MESSAGE_CHARS = 500;
@@ -39,6 +39,17 @@ function restingResponse(cookieValue: string | null): Response {
     status: 200,
     headers,
   });
+}
+
+/**
+ * Config reaches the worker through different doors per environment (wrangler
+ * dev injects into env, astro dev only exposes import.meta.env). The built
+ * worker has neither unless the var was deliberately set.
+ */
+function numCfg(key: string, fallback: number): number {
+  const raw = (env as any)?.[key] ?? (import.meta.env as any)?.[key];
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 function clientIp(request: Request, clientAddress?: string): string {
@@ -66,18 +77,21 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
   );
   const stubMode = stubFlag === '1' && !import.meta.env?.PROD;
 
-  // 1. Thread identity: a missing cookie is bootstrapped; a forged one is not.
-  // The thread id is ALWAYS the bare uuid — the cookie carries its signature.
+  // 1. Thread identity: a missing OR EXPIRED cookie is bootstrapped into a brand
+  // new conversation (every new session = empty history); only a forged
+  // signature is rejected. The thread id is ALWAYS the bare uuid — the cookie
+  // carries id + issue time + signature.
+  const sessionTtlMs = numCfg('AGENT_SESSION_TTL_MS', SESSION_TTL_MS);
   let threadId: string;
   const existing = cookies.get('agent_thread')?.value;
   if (existing) {
-    const verified = verifyThreadId(existing, secret);
+    const verified = verifyThreadId(existing, secret, sessionTtlMs);
     if (!verified) {
       return new Response(JSON.stringify({ error: 'Invalid session. Please reload.' }), {
         status: 401, headers: { 'Content-Type': 'application/json' },
       });
     }
-    threadId = verified;
+    threadId = verified.stale ? crypto.randomUUID() : verified.id;
   } else {
     threadId = crypto.randomUUID();
   }
@@ -123,11 +137,6 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
   }
   // Config reaches the worker through different doors per environment (wrangler
   // dev injects into env, astro dev only exposes import.meta.env).
-  const numCfg = (key: string, fallback: number): number => {
-    const raw = (env as any)?.[key] ?? (import.meta.env as any)?.[key];
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : fallback;
-  };
   const cooldownMs = numCfg('AGENT_SESSION_COOLDOWN_MS', SESSION_COOLDOWN_MS);
   const wait = await checkSessionCooldown(db, threadId, cooldownMs);
   if (wait != null) {
@@ -239,7 +248,9 @@ export const GET: APIRoute = async ({ cookies }) => {
   const db = env.DB;
   const secret = env.SESSION_SECRET as string;
   const existing = cookies.get('agent_thread')?.value;
-  const threadId = existing ? verifyThreadId(existing, secret) : null;
+  // A stale cookie's history is never served — the fresh session starts empty.
+  const verified = existing ? verifyThreadId(existing, secret, numCfg('AGENT_SESSION_TTL_MS', SESSION_TTL_MS)) : null;
+  const threadId = verified && !verified.stale ? verified.id : null;
 
   if (!threadId) {
     return new Response(JSON.stringify({ messages: [] }), {

@@ -51,3 +51,19 @@ test('there is no /ask route anymore', async ({ page }) => {
   const res = await page.goto('/ask/');
   expect(res?.status()).toBe(404);
 });
+
+test('closing and reopening the popup starts a fresh conversation', async ({ page }) => {
+  await page.goto('/');
+
+  await page.locator('#agent-launcher').click();
+  await page.locator('#agent-input').fill('recommend headphones');
+  await page.locator('#agent-send').click();
+  await expect(page.getByText('recommend headphones').first()).toBeVisible();
+
+  // closing ends the session; reopening shows an empty chat
+  await page.locator('#agent-close').click();
+  await expect(page.locator('#agent-panel')).toBeHidden();
+  await page.locator('#agent-launcher').click();
+  await expect(page.locator('#agent-panel')).toBeVisible();
+  await expect(page.locator('#agent-messages')).toBeEmpty();
+});
