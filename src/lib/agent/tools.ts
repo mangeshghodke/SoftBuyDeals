@@ -31,6 +31,23 @@ function parsePrice(s: string): number {
   return parseFloat(s.replace(/[₹,\s]/g, '')) || 0;
 }
 
+/** Extracts a stated budget (₹) from a free-text query: "under 2000", "below 1500 rupees", "< 3000". Returns null when none is stated. */
+function extractBudgetFromQuery(query: string): number | null {
+  const q = norm(query);
+  const patterns = [
+    /(?:under|below|less than|under ₹?|max|maximum|budget|≤|<)\s*₹?\s*([\d,]+)/i,
+    /₹?\s*([\d,]+)\s*(?:or less|and below|max|maximum|budget|≤|<)/i,
+  ];
+  for (const pat of patterns) {
+    const m = q.match(pat);
+    if (m) {
+      const n = parseFloat(m[1].replace(/,/g, ''));
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  }
+  return null;
+}
+
 function norm(s: string): string {
   return s.trim().toLowerCase();
 }
@@ -68,6 +85,11 @@ export function createAgentTools(db: D1Like): AgentToolImpls {
     async searchProducts({ query, category, maxBudget }): Promise<PublicProduct[]> {
       const all = await getProducts(db);
 
+      // Budget can come from the router (maxBudget arg) or be parsed from the
+      // raw query itself ("under 2000", "below 1500 rupees"). The query parse
+      // is the fallback so a stated budget is never silently ignored.
+      const budget = maxBudget != null ? maxBudget : extractBudgetFromQuery(query ?? '');
+
       // Ranking: rating first, then cheaper (better deals first when equal).
       const rank = (list: typeof all) =>
         [...list]
@@ -76,7 +98,7 @@ export function createAgentTools(db: D1Like): AgentToolImpls {
 
       const matches = (p: any, opts: { withKeyword?: boolean; withBudget?: boolean; withCategory?: boolean }) => {
         if (opts.withKeyword !== false && query && !titleMatches(p.title, query)) return false;
-        if (opts.withBudget && maxBudget != null && parsePrice(p.price) > maxBudget) return false;
+        if (opts.withBudget && budget != null && parsePrice(p.price) > budget) return false;
         if (opts.withCategory && category && norm(p.category) !== norm(category)) return false;
         return true;
       };
@@ -96,7 +118,7 @@ export function createAgentTools(db: D1Like): AgentToolImpls {
           all.filter(
             (p) =>
               !strictIds.has(p.id) &&
-              (maxBudget == null || parsePrice(p.price) <= maxBudget) &&
+              (budget == null || parsePrice(p.price) <= budget) &&
               norm(p.category) === norm(category),
           ),
         );

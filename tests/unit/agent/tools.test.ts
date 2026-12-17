@@ -120,6 +120,26 @@ describe('createAgentTools', () => {
     expect(results.map((p) => p.id).sort()).toEqual(['w4001', 'w4002', 'w4003']);
   });
 
+  test('budget stated in the query ("under 2000") is respected even without maxBudget arg', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    // headphones under 2000: only h1002 (₹1,499) is in-budget; h1001 is ₹2,499
+    const results = await tools.searchProducts({ query: 'headphones under 2000' });
+    expect(results.map((p) => p.id)).toEqual(['h1002']);
+  });
+
+  test('budget stated as "under 1500" is parsed and applied', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    // charger under 1500: w4003 (₹1,299) and e5001 (₹799) are under; both are chargers
+    const results = await tools.searchProducts({ query: 'charger under 1500' });
+    expect(results.map((p) => p.id).sort()).toEqual(['e5001', 'w4003']);
+  });
+
+  test('no budget stated returns all keyword matches unfiltered by price', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    const results = await tools.searchProducts({ query: 'headphones' });
+    expect(results.length).toBe(3);
+  });
+
   test('thin keyword results fill toward 4 from the same category within budget', async () => {
     const tools = createAgentTools(fakeDb(catalog) as any);
     // only 1 in-budget 'headphones' match; the rest come from in-budget
