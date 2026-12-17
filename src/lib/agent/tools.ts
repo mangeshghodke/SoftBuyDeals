@@ -22,6 +22,8 @@ export type AgentToolImpls = {
 };
 
 const MAX_SEARCH_RESULTS = 6;
+/** Shoppers expect at least this many picks when the catalog has them. */
+const MIN_RESULTS = 4;
 const MAX_COMPARE_RESULTS = 4;
 
 /** Parses a price string like '₹ 29,990' into a number; 0 when unparseable. */
@@ -70,29 +72,49 @@ export function createAgentTools(db: D1Like): AgentToolImpls {
       const rank = (list: typeof all) =>
         [...list]
           .sort((a, b) => ratingValue(b.rating) - ratingValue(a.rating) || parsePrice(a.price) - parsePrice(b.price))
-          .slice(0, MAX_SEARCH_RESULTS)
           .map(getPublicProduct);
 
-      const matches = (p: any, opts: { withBudget?: boolean; withCategory?: boolean }) => {
-        if (query && !titleMatches(p.title, query)) return false;
+      const matches = (p: any, opts: { withKeyword?: boolean; withBudget?: boolean; withCategory?: boolean }) => {
+        if (opts.withKeyword !== false && query && !titleMatches(p.title, query)) return false;
         if (opts.withBudget && maxBudget != null && parsePrice(p.price) > maxBudget) return false;
         if (opts.withCategory && category && norm(p.category) !== norm(category)) return false;
         return true;
       };
 
-      // A stated budget is a HARD filter (we never show over-budget products,
-      // and prices are never displayed, so over-budget items would be
-      // meaningless to the visitor). Relax only when strict finds nothing:
-      // drop the budget, then the category. The keyword is never dropped.
-      for (const opts of [
-        { withBudget: true, withCategory: true },
-        { withBudget: false, withCategory: true },
-        { withBudget: false, withCategory: false },
-      ]) {
-        const results = rank(all.filter((p) => matches(p, opts)));
-        if (results.length > 0) return results;
+      // A stated budget is a HARD filter (prices are never shown to visitors,
+      // so an over-budget pick would be meaningless). Shoppers still expect a
+      // handful of results, so when the keyword+budget bucket is thin we fill
+      // the remaining slots from the same category, still within budget.
+      const strict = rank(all.filter((p) => matches(p, { withKeyword: true, withBudget: true, withCategory: true })));
+      if (strict.length >= MIN_RESULTS) return strict.slice(0, MAX_SEARCH_RESULTS);
+
+      // Fill only when a category is known: without one, "similar items" has
+      // no theme and we would pad the page with unrelated products.
+      if (category) {
+        const strictIds = new Set(strict.map((p) => p.id));
+        const fillers = rank(
+          all.filter(
+            (p) =>
+              !strictIds.has(p.id) &&
+              (maxBudget == null || parsePrice(p.price) <= maxBudget) &&
+              norm(p.category) === norm(category),
+          ),
+        );
+        const filled = [...strict, ...fillers].slice(0, MAX_SEARCH_RESULTS);
+        if (filled.length >= MIN_RESULTS) return filled;
       }
-      return [];
+
+      // Relaxation only when strict is otherwise EMPTY: drop the budget, then
+      // the category. The keyword is never dropped.
+      if (strict.length > 0) return strict;
+      for (const opts of [
+        { withKeyword: true, withBudget: false, withCategory: true },
+        { withKeyword: true, withBudget: false, withCategory: false },
+      ]) {
+        const relaxed = rank(all.filter((p) => matches(p, opts)));
+        if (relaxed.length > 0) return relaxed.slice(0, MAX_SEARCH_RESULTS);
+      }
+      return strict;
     },
 
     async getProductDetails(id: string): Promise<PublicProduct | null> {

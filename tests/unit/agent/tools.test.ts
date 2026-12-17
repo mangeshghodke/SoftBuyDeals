@@ -51,6 +51,7 @@ const catalog: Product[] = [
   product({ id: 'w4002', title: 'Wireless Keyboard and Mouse Combo', price: '₹ 1,499', rating: '4.1 out of 5.0', category: 'Computers & Accessories' }),
   product({ id: 'w4003', title: 'Wireless Charger Pad 15W', price: '₹ 1,299', rating: '4.4 out of 5.0', category: 'Electronics' }),
   product({ id: 'w4004', title: 'Wireless Security Camera HD', price: '₹ 2,999', rating: '4.6 out of 5.0', category: 'Electronics' }),
+  product({ id: 'e5001', title: 'USB-C Fast Charger 30W', price: '₹ 799', rating: '4.3 out of 5.0', category: 'Electronics' }),
 ];
 
 describe('createAgentTools', () => {
@@ -67,11 +68,12 @@ describe('createAgentTools', () => {
     const tools = createAgentTools(fakeDb(catalog) as any);
 
     const byCategory = await tools.searchProducts({ category: 'electronics' });
-    expect(byCategory.map((p) => p.id).sort()).toEqual(['h1001', 'h1002', 'h1003', 'w4001', 'w4003', 'w4004']);
+    // 7 electronics exist; the search caps at 6, dropping the lowest rated
+    expect(byCategory.map((p) => p.id).sort()).toEqual(['e5001', 'h1001', 'h1002', 'h1003', 'w4003', 'w4004']);
 
     // the budget is a hard filter: only in-budget items come back
     const byBudget = await tools.searchProducts({ category: 'electronics', maxBudget: 2500 });
-    expect(byBudget.map((p) => p.id).sort()).toEqual(['h1001', 'h1002', 'w4001', 'w4003']);
+    expect(byBudget.map((p) => p.id).sort()).toEqual(['e5001', 'h1001', 'h1002', 'w4001', 'w4003']);
   });
 
   test('searchProducts ranks by rating within results', async () => {
@@ -112,10 +114,20 @@ describe('createAgentTools', () => {
 
   test('a stated budget is respected when any in-budget match exists', async () => {
     const tools = createAgentTools(fakeDb(catalog) as any);
-    // only 3 in-budget matches exist, and 3 is the honest answer here: the
-    // budget is a hard filter, over-budget items never fill the page
+    // 3 in-budget keyword matches and no category to fill from: the honest
+    // answer is those 3, never an over-budget pad
     const results = await tools.searchProducts({ query: 'wireless', maxBudget: 2000 });
     expect(results.map((p) => p.id).sort()).toEqual(['w4001', 'w4002', 'w4003']);
+  });
+
+  test('thin keyword results fill toward 4 from the same category within budget', async () => {
+    const tools = createAgentTools(fakeDb(catalog) as any);
+    // only 1 in-budget 'headphones' match; the rest come from in-budget
+    // Electronics, still nothing over the stated budget
+    const results = await tools.searchProducts({ query: 'headphones', category: 'electronics', maxBudget: 2000 });
+    expect(results.length).toBe(4);
+    expect(results.map((p) => p.id)).toContain('h1002');
+    expect(results.every((p) => p.category === 'Electronics')).toBe(true);
   });
 
   test('getProductDetails returns public shape for an existing id', async () => {
