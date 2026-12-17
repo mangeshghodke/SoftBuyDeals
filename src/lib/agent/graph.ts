@@ -66,6 +66,7 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
     ])) as AIMessage;
     const call = (res.tool_calls ?? [])[0];
     const decision = (call?.args ?? {}) as RouterArgs;
+    console.log('ROUTERDBG', JSON.stringify(decision));
     return { intent: decision.intent || 'smalltalk', args: decision };
   }
 
