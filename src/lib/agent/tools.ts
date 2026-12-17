@@ -93,6 +93,13 @@ export function createAgentTools(db: D1Like): AgentToolImpls {
           ? maxBudget
           : extractBudgetFromQuery(query ?? '') ?? extractBudgetFromQuery(originalMessage ?? '');
 
+      // If the router named a category that matches nothing in the catalog
+      // (e.g. it mistook a keyword like "headphones" for a category), ignore
+      // it rather than filtering out every product. The keyword is never
+      // dropped, but a bogus category must not wipe out the results.
+      const knownCategory =
+        category && all.some((p) => norm(p.category) === norm(category)) ? category : undefined;
+
       // Ranking: rating first, then cheaper (better deals first when equal).
       const rank = (list: typeof all) =>
         [...list]
@@ -102,7 +109,7 @@ export function createAgentTools(db: D1Like): AgentToolImpls {
       const matches = (p: any, opts: { withKeyword?: boolean; withBudget?: boolean; withCategory?: boolean }) => {
         if (opts.withKeyword !== false && query && !titleMatches(p.title, query)) return false;
         if (opts.withBudget && budget != null && parsePrice(p.price) > budget) return false;
-        if (opts.withCategory && category && norm(p.category) !== norm(category)) return false;
+        if (opts.withCategory && knownCategory && norm(p.category) !== norm(knownCategory)) return false;
         return true;
       };
 
@@ -110,19 +117,21 @@ export function createAgentTools(db: D1Like): AgentToolImpls {
       // so an over-budget pick would be meaningless). Shoppers still expect a
       // handful of results, so when the keyword+budget bucket is thin we fill
       // the remaining slots from the same category, still within budget.
-      const strict = rank(all.filter((p) => matches(p, { withKeyword: true, withBudget: true, withCategory: true })));
+      const strict = rank(
+        all.filter((p) => matches(p, { withKeyword: true, withBudget: true, withCategory: !!knownCategory })),
+      );
       if (strict.length >= MIN_RESULTS) return strict.slice(0, MAX_SEARCH_RESULTS);
 
-      // Fill only when a category is known: without one, "similar items" has
-      // no theme and we would pad the page with unrelated products.
-      if (category) {
+      // Fill only when a known category exists: without one, "similar items"
+      // has no theme and we would pad the page with unrelated products.
+      if (knownCategory) {
         const strictIds = new Set(strict.map((p) => p.id));
         const fillers = rank(
           all.filter(
             (p) =>
               !strictIds.has(p.id) &&
               (budget == null || parsePrice(p.price) <= budget) &&
-              norm(p.category) === norm(category),
+              norm(p.category) === norm(knownCategory),
           ),
         );
         const filled = [...strict, ...fillers].slice(0, MAX_SEARCH_RESULTS);
@@ -133,7 +142,7 @@ export function createAgentTools(db: D1Like): AgentToolImpls {
       // the category. The keyword is never dropped.
       if (strict.length > 0) return strict;
       for (const opts of [
-        { withKeyword: true, withBudget: false, withCategory: true },
+        { withKeyword: true, withBudget: false, withCategory: !!knownCategory },
         { withKeyword: true, withBudget: false, withCategory: false },
       ]) {
         const relaxed = rank(all.filter((p) => matches(p, opts)));

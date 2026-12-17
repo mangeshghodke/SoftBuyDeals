@@ -66,7 +66,6 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
     ])) as AIMessage;
     const call = (res.tool_calls ?? [])[0];
     const decision = (call?.args ?? {}) as RouterArgs;
-    console.log('ROUTERDBG', JSON.stringify({ intent: decision.intent, query: decision.query, category: decision.category, maxBudget: decision.maxBudget, ids: decision.ids }));
     return { intent: decision.intent || 'smalltalk', args: decision };
   }
 
@@ -77,7 +76,6 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
     // budget fallback in tools.ts.
     const last = state.messages[state.messages.length - 1];
     const originalMessage = typeof last?.content === 'string' ? last.content : '';
-    console.log('RECOMMDBG', JSON.stringify({ argsMaxBudget: args.maxBudget, typeofMaxBudget: typeof args.maxBudget, originalMessage, query: args.query }));
     const products = await tools.searchProducts({
       query: args.query,
       category: args.category,
