@@ -76,10 +76,25 @@ test('POST without a cookie bootstraps a signed thread and streams a reply', asy
 
 test('a tampered agent_thread cookie is rejected 401 before any LLM call', async ({ request }) => {
   const res = await request.post('/api/agent/', {
-    headers: headers(nextIp(), { Cookie: 'agent_thread=deadbeef.forged' }),
+    // 3-part (current) format with a forged signature
+    headers: headers(nextIp(), { Cookie: 'agent_thread=deadbeef.1797400000000.forgedsig' }),
     data: { message: 'hello' },
   });
   expect(res.status()).toBe(401);
+});
+
+test('a legacy 2-part cookie is migrated to a fresh thread, not rejected', async ({ request }) => {
+  // pre-TTL browsers hold id.signature cookies; treating them as forged would
+  // trap those visitors in a 401/reload loop.
+  const ip = nextIp();
+  const res = await request.post('/api/agent/', {
+    headers: headers(ip, { Cookie: 'agent_thread=oldthread1.abcdefabcdef' }),
+    data: { message: 'hello' },
+  });
+  expect(res.status()).toBe(200);
+  const setCookie = res.headers()['set-cookie'] ?? '';
+  expect(setCookie).toContain('agent_thread=');
+  expect(setCookie).not.toContain('oldthread1');
 });
 
 test('a message over 500 characters is rejected 400', async ({ request }) => {

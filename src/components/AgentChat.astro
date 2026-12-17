@@ -72,6 +72,10 @@
 
   let historyLoaded = false;
 
+  // Shown when a chat opens empty, so first-time visitors know what this is.
+  const WELCOME =
+    "👋 Hi! I'm the SoftBuyDeals shopping assistant. Tell me what you need — like “wireless headphones for the gym” or “a gift under ₹2000” — and I'll pick real products from our deals list.";
+
   /**
    * One chat thread per browser session. sessionStorage is the per-tab marker:
    * if this tab has no thread yet, we expire any signed cookie left by an older
@@ -97,7 +101,15 @@
     launcher!.setAttribute('aria-expanded', 'true');
     if (!historyLoaded) {
       historyLoaded = true;
-      void loadHistory();
+      void loadHistory().then(() => {
+        // welcome only for a genuinely fresh chat (no restored history)
+        if (messagesEl!.children.length === 0) {
+          const bubble = appendBubble('assistant');
+          bubble.textContent = WELCOME;
+          bubble.dataset.welcome = 'true';
+          messagesEl!.scrollTop = messagesEl!.scrollHeight;
+        }
+      });
     }
     inputEl.focus();
   }

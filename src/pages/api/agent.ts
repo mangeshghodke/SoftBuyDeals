@@ -16,7 +16,7 @@ import {
   SESSION_DAILY_CAP,
   SESSION_COOLDOWN_MS,
 } from '../../lib/agent/budget';
-import { signThreadId, verifyThreadId, SESSION_TTL_MS } from '../../lib/agent/thread-cookie';
+import { signThreadId, verifyThreadId, isLegacyThreadCookie, SESSION_TTL_MS } from '../../lib/agent/thread-cookie';
 import { scrubPrices } from '../../lib/agent/sanitize';
 
 const MAX_MESSAGE_CHARS = 500;
@@ -85,13 +85,18 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
   let threadId: string;
   const existing = cookies.get('agent_thread')?.value;
   if (existing) {
-    const verified = verifyThreadId(existing, secret, sessionTtlMs);
-    if (!verified) {
-      return new Response(JSON.stringify({ error: 'Invalid session. Please reload.' }), {
-        status: 401, headers: { 'Content-Type': 'application/json' },
-      });
+    if (isLegacyThreadCookie(existing)) {
+      // pre-TTL cookie: an expired session, migrate it to a fresh conversation
+      threadId = crypto.randomUUID();
+    } else {
+      const verified = verifyThreadId(existing, secret, sessionTtlMs);
+      if (!verified) {
+        return new Response(JSON.stringify({ error: 'Invalid session. Please reload.' }), {
+          status: 401, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      threadId = verified.stale ? crypto.randomUUID() : verified.id;
     }
-    threadId = verified.stale ? crypto.randomUUID() : verified.id;
   } else {
     threadId = crypto.randomUUID();
   }

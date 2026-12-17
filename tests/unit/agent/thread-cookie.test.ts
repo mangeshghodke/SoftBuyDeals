@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { signThreadId, verifyThreadId } from '../../../src/lib/agent/thread-cookie';
+import { signThreadId, verifyThreadId, isLegacyThreadCookie } from '../../../src/lib/agent/thread-cookie';
 
 const HOUR = 60 * 60 * 1000;
 
@@ -56,5 +56,19 @@ describe('session TTL (stale cookies start a fresh chat)', () => {
     const signed = signThreadId('t1', 'secret', old);
     const tampered = signed.slice(0, -3) + 'abc';
     expect(verifyThreadId(tampered, 'secret', HOUR)).toBeNull();
+  });
+});
+
+describe('legacy cookie detection (pre-TTL 2-part format)', () => {
+  test('the old id.signature format is recognized as legacy', () => {
+    expect(isLegacyThreadCookie('oldthread123.abcdef')).toBe(true);
+  });
+
+  test('the current id.issuedAt.signature format is not legacy', () => {
+    expect(isLegacyThreadCookie(signThreadId('t1', 'secret'))).toBe(false);
+  });
+
+  test('a value without separators is not legacy', () => {
+    expect(isLegacyThreadCookie('noseparator')).toBe(false);
   });
 });

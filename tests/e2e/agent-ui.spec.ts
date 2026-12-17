@@ -52,6 +52,19 @@ test('there is no /ask route anymore', async ({ page }) => {
   expect(res?.status()).toBe(404);
 });
 
+test('a freshly opened chat shows the welcome message explaining what the bot does', async ({ page }) => {
+  await page.goto('/');
+
+  await page.locator('#agent-launcher').click();
+  await expect(page.locator('#agent-panel')).toBeVisible();
+
+  // welcome bubble explains the assistant (and mentions how to use it)
+  const welcome = page.locator('#agent-messages [data-welcome]');
+  await expect(welcome).toBeVisible();
+  await expect(welcome).toContainText('shopping assistant');
+  await expect(welcome).toContainText('products');
+});
+
 test('closing and reopening the popup starts a fresh conversation', async ({ page }) => {
   await page.goto('/');
 

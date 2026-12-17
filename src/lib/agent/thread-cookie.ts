@@ -24,6 +24,15 @@ export type VerifiedThread = { id: string; stale: boolean };
 export const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
 /**
+ * The pre-TTL cookie format was `id.signature` (2 parts). Such cookies are
+ * expired sessions, not forgeries — treating them like the 3-part format would
+ * reject them and trap old visitors in a 401/reload loop when they chat.
+ */
+export function isLegacyThreadCookie(signed: string): boolean {
+  return signed.split('.').length === 2;
+}
+
+/**
  * Returns the thread id with its staleness, or null when the cookie is forged
  * or malformed. `stale: true` means: authentic, but older than maxAgeMs — the
  * caller should start a fresh conversation rather than resume this one.
