@@ -173,6 +173,20 @@ Auth: HMAC-signed session cookie (24h TTL) + CSRF token via meta tag.
 
 ---
 
+## AI shopping assistant, RAG and protocol access
+
+The "Ask AI" chat is a LangGraph agent. Recent additions:
+
+- **Buying advice intent**: the router can send guide questions to a retrieval node that searches buying guides and product descriptions. Answers cite the guide URL; prices are never shown.
+- **RAG over D1**: `src/lib/agent/rag.ts` stores embeddings for guide and product documents in a `rag_documents` D1 table. Real deployments use Workers AI (`@cf/baai/bge-base-en-v1.5`); tests use an offline hash embedder. No new hosting.
+- **Hybrid search and reranking**: keyword product search and semantic document search are merged under the existing hard budget filter, then reranked by rating and keyword relevance.
+- **Evaluation harness**: `tests/eval/cases.json` plus `tests/eval/eval.test.ts` pin the agent contract in stub mode without Groq quota. Run with `npm run test:eval` (also included in `npm run test:unit`).
+- **Admin bulk actions**: `/admin/bulk/` previews CSV create/update/delete changes before confirming; writes also refresh RAG documents.
+- **MCP endpoint**: `POST /api/mcp/` exposes `search_products`, `get_product_details`, `compare_products` and `search_guides` as stateless JSON-RPC tools. Auth via `MCP_TOKEN` bearer token or an admin session cookie.
+- **Multi-agent supervisor (opt-in)**: set `AGENT_SUPERVISOR=1` to route through `src/lib/agent/supervisor.ts`, where a classifier delegates to product, guide and smalltalk sub-graphs. The default single-router graph remains unchanged.
+
+All public tool results use the price-stripped shape; no price text crosses into the visitor UI.
+
 ## 📱 SoftBuyDeals Mobile App
 
 The official **SoftBuyDeals Android admin app** lets you add and edit products right from your phone.

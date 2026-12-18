@@ -1,0 +1,79 @@
+---
+import { env } from 'cloudflare:workers';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { getCsrfToken } from '../../lib/session';
+
+const secret = env.SESSION_SECRET as string;
+const sessionToken = Astro.cookies.get('session')?.value || '';
+const csrfToken = sessionToken ? getCsrfToken(sessionToken, secret) : '';
+---
+
+<BaseLayout title="Bulk Catalog Actions" robots="noindex, nofollow">
+  <section class="py-8 md:py-12">
+    <div class="container mx-auto px-4 sm:px-6 lg:px-8 max-w-4xl">
+      <div class="mb-8">
+        <a href="/admin/dashboard/" class="text-sm text-primary-600 dark:text-primary-400 hover:underline mb-2 inline-block">&larr; Back to Dashboard</a>
+        <h1 class="font-heading text-3xl font-bold text-slate-900 dark:text-white">Bulk Catalog Actions</h1>
+        <p class="mt-1 text-slate-500 dark:text-slate-400">Preview changes before writing them. Nothing is saved until you confirm.</p>
+      </div>
+
+      <div class="glass-panel rounded-2xl p-6 sm:p-8 space-y-6">
+        <div>
+          <label for="csv" class="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">CSV of proposed changes</label>
+          <p class="mb-2 text-xs text-slate-500">Columns: op,id,title,price,category,description,rating,affiliateUrl. op is create, update or delete.</p>
+          <textarea id="csv" rows="10" class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 font-mono text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"></textarea>
+        </div>
+        <div class="flex flex-wrap gap-3">
+          <button id="preview" type="button" class="rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-700">Preview</button>
+          <button id="confirm" type="button" disabled class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 disabled:opacity-40 dark:border-slate-600 dark:text-slate-300">Confirm and apply</button>
+        </div>
+        <div id="message" class="text-sm text-slate-600 dark:text-slate-300"></div>
+        <div id="preview-box" class="overflow-x-auto"></div>
+      </div>
+    </div>
+  </section>
+
+  <script define:vars={{ csrfToken }}>
+    const csvInput = document.getElementById('csv');
+    const previewButton = document.getElementById('preview');
+    const confirmButton = document.getElementById('confirm');
+    const message = document.getElementById('message');
+    const box = document.getElementById('preview-box');
+
+    async function send(confirm) {
+      message.textContent = 'Working...';
+      box.innerHTML = '';
+      try {
+        const response = await fetch('/api/admin/bulk/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ csv: csvInput.value, confirm, _csrf: csrfToken }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          message.textContent = data.error || data.errors?.join('; ') || 'Request failed';
+          confirmButton.disabled = true;
+          return;
+        }
+        const rows = data.preview || [];
+        box.innerHTML = rows.length
+          ? '<table class="w-full text-left text-xs"><thead><tr class="border-b border-slate-200 dark:border-slate-700"><th class="py-2">Op</th><th class="py-2">Id</th><th class="py-2">Change</th><th class="py-2">Warning</th></tr></thead><tbody>' +
+            rows.map((row) => '<tr class="border-b border-slate-100 dark:border-slate-800"><td class="py-2">' + row.op + '</td><td class="py-2">' + row.id + '</td><td class="py-2">' + JSON.stringify(row.after || row.before || {}) + '</td><td class="py-2">' + (row.warning || '') + '</td></tr>').join('') +
+            '</tbody></table>'
+          : '<p>No changes to show.</p>';
+        if (confirm) {
+          message.textContent = 'Applied ' + data.applied + ' change(s).';
+          confirmButton.disabled = true;
+        } else {
+          message.textContent = 'Preview ready. Review before applying.';
+          confirmButton.disabled = false;
+        }
+      } catch (error) {
+        message.textContent = 'Request failed: ' + error.message;
+      }
+    }
+
+    previewButton.addEventListener('click', () => send(false));
+    confirmButton.addEventListener('click', () => send(true));
+  </script>
+</BaseLayout>
