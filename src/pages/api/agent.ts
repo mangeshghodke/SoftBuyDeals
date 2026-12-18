@@ -7,6 +7,7 @@ import { createD1Checkpointer } from '../../lib/agent/checkpointer';
 import { signThreadId, verifyThreadId, isLegacyThreadCookie, SESSION_TTL_MS } from '../../lib/agent/thread-cookie';
 import { scrubPrices } from '../../lib/agent/sanitize';
 import { createWorkersAIEmbedder, hashEmbed, type Embedder } from '../../lib/agent/rag';
+import { buildSupervisorGraph } from '../../lib/agent/supervisor';
 
 const MAX_MESSAGE_CHARS = 500;
 
@@ -110,10 +111,13 @@ export const POST: APIRoute = async ({ request, cookies }) => {
           intent: String((env as any).AGENT_STUB_INTENT ?? (import.meta.env as any)?.AGENT_STUB_INTENT ?? ''),
         })
       : createGroqModels(env.GROQ_API_KEY as string);
-    graph = buildAgentGraph(
-      { routerModel: models.router as any, answerModel: models.answer as any, checkpointer },
-      tools,
+    const deps = { routerModel: models.router as any, answerModel: models.answer as any, checkpointer };
+    const supervisorFlag = String(
+      (env as any).AGENT_SUPERVISOR ?? (import.meta.env as any)?.AGENT_SUPERVISOR ?? '',
     );
+    graph = supervisorFlag === '1'
+      ? buildSupervisorGraph(deps, tools)
+      : buildAgentGraph(deps, tools);
   } catch (err) {
     console.error('agent graph build failed:', err);
     return new Response(JSON.stringify({ error: 'Assistant unavailable. Try again later.' }), {
