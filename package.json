@@ -32,7 +32,8 @@
     "preview": "astro preview",
     "deploy": "npx wrangler deploy --config dist/server/wrangler.json",
     "astro": "astro",
-    "test:unit": "vitest run"
+    "test:unit": "vitest run",
+    "test:eval": "vitest run tests/eval"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^13.7.0",

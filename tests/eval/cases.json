@@ -1,0 +1,42 @@
+[
+  {
+    "name": "recommend within budget",
+    "message": "show me headphones under 3000",
+    "intent": "recommend",
+    "args": { "query": "headphones", "maxBudget": 3000 },
+    "answer": "Good value picks, usually around ₹25,000 elsewhere, but I only link what is here.",
+    "expectedProductIds": ["h1001", "h1002"],
+    "expectedGuideSourceIds": [],
+    "maxBudget": 3000
+  },
+  {
+    "name": "buying guide advice",
+    "message": "how do I choose wireless headphones",
+    "intent": "guide",
+    "args": { "query": "headphones" },
+    "answer": "Check ANC and battery life. See our guide: /guides/headphones/",
+    "expectedProductIds": [],
+    "expectedGuideSourceIds": ["headphones"],
+    "maxBudget": null
+  },
+  {
+    "name": "compare two known products",
+    "message": "compare h1001 and h1002",
+    "intent": "compare",
+    "args": { "ids": ["h1001", "h1002"] },
+    "answer": "Here is the comparison.",
+    "expectedProductIds": ["h1001", "h1002"],
+    "expectedGuideSourceIds": [],
+    "maxBudget": null
+  },
+  {
+    "name": "smalltalk skips tools",
+    "message": "hello there",
+    "intent": "smalltalk",
+    "args": {},
+    "answer": "Hi! Ask me for product ideas.",
+    "expectedProductIds": [],
+    "expectedGuideSourceIds": [],
+    "maxBudget": null
+  }
+]

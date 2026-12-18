@@ -4,6 +4,7 @@ import { ChatGroq } from '@langchain/groq';
 import { ANSWER_SYSTEM_PROMPT, ROUTER_SYSTEM_PROMPT, ROUTER_TOOLS } from './prompts';
 import type { AgentToolImpls } from './tools';
 import type { PublicProduct } from './public';
+import type { PublicDoc } from './rag';
 
 const ROUTER_MODEL = 'openai/gpt-oss-20b';
 const ANSWER_MODEL = 'openai/gpt-oss-120b';
@@ -32,6 +33,11 @@ export const AgentState = Annotation.Root({
   intent: Annotation<string | undefined>,
   args: Annotation<Record<string, unknown> | undefined>,
   products: Annotation<PublicProduct[]>({
+    reducer: (_left, right) => right,
+    default: () => [],
+  }),
+  // Buying-guide excerpts used as citations. Never contains prices.
+  docs: Annotation<PublicDoc[]>({
     reducer: (_left, right) => right,
     default: () => [],
   }),
@@ -76,13 +82,28 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
     // budget fallback in tools.ts.
     const last = state.messages[state.messages.length - 1];
     const originalMessage = typeof last?.content === 'string' ? last.content : '';
-    const products = await tools.searchProducts({
-      query: args.query,
-      category: args.category,
-      maxBudget: typeof args.maxBudget === 'number' ? args.maxBudget : undefined,
-      originalMessage,
-    });
+    const products = tools.hybridSearch
+      ? await tools.hybridSearch({
+          query: args.query,
+          category: args.category,
+          maxBudget: typeof args.maxBudget === 'number' ? args.maxBudget : undefined,
+          originalMessage,
+        })
+      : await tools.searchProducts({
+          query: args.query,
+          category: args.category,
+          maxBudget: typeof args.maxBudget === 'number' ? args.maxBudget : undefined,
+          originalMessage,
+        });
     return { products };
+  }
+
+  async function guide(state: typeof AgentState.State) {
+    const args = (state.args ?? {}) as RouterArgs;
+    const last = state.messages[state.messages.length - 1];
+    const originalMessage = typeof last?.content === 'string' ? last.content : '';
+    const docs = await tools.searchDocuments({ query: args.query || originalMessage, k: 4 });
+    return { docs };
   }
 
   async function compare(state: typeof AgentState.State) {
@@ -117,9 +138,17 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
     // Grounding context: the tool results travel as a dedicated final user
     // message so history stays a clean conversation (no protocol JSON
     // leaking into the transcript the visitor sees on reload).
-    const grounding = state.products.length
-      ? `Tool results, discuss ONLY these products, with their links:\n${JSON.stringify(state.products)}`
-      : 'Tool results: no products were found for the request.';
+    const groundingParts = [
+      state.products.length
+        ? `Tool results, discuss ONLY these products, with their links:\n${JSON.stringify(state.products)}`
+        : 'Tool results: no products were found for the request.',
+    ];
+    if (state.docs.length) {
+      groundingParts.push(
+        `Buying guide excerpts, cite the listed URL when you use one:\n${JSON.stringify(state.docs)}`,
+      );
+    }
+    const grounding = groundingParts.join('\n\n');
     const stream = await answerModel.stream([
       { role: 'system', content: ANSWER_SYSTEM_PROMPT },
       ...state.messages,
@@ -140,6 +169,8 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
         return 'compare';
       case 'product_detail':
         return 'productDetail';
+      case 'guide':
+        return 'guide';
       default:
         return 'smalltalk';
     }
@@ -148,6 +179,7 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
   const graph = new StateGraph(AgentState);
   graph.addNode('router', router);
   graph.addNode('recommend', recommend);
+  graph.addNode('guide', guide);
   graph.addNode('compare', compare);
   graph.addNode('productDetail', productDetail);
   graph.addNode('smalltalk', smalltalk);
@@ -155,11 +187,13 @@ export function buildAgentGraph(deps: AgentGraphDeps, tools: AgentToolImpls) {
   graph.addEdge(START, 'router');
   graph.addConditionalEdges('router', routeKey, {
     recommend: 'recommend',
+    guide: 'guide',
     compare: 'compare',
     productDetail: 'productDetail',
     smalltalk: 'smalltalk',
   });
   graph.addEdge('recommend', 'answer');
+  graph.addEdge('guide', 'answer');
   graph.addEdge('compare', 'answer');
   graph.addEdge('productDetail', 'answer');
   graph.addEdge('smalltalk', 'answer');

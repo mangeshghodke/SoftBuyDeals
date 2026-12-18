@@ -6,6 +6,7 @@ import { createAgentTools } from '../../lib/agent/tools';
 import { createD1Checkpointer } from '../../lib/agent/checkpointer';
 import { signThreadId, verifyThreadId, isLegacyThreadCookie, SESSION_TTL_MS } from '../../lib/agent/thread-cookie';
 import { scrubPrices } from '../../lib/agent/sanitize';
+import { createWorkersAIEmbedder, hashEmbed, type Embedder } from '../../lib/agent/rag';
 
 const MAX_MESSAGE_CHARS = 500;
 
@@ -96,7 +97,12 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   // 6. The graph.
   let graph;
   try {
-    const tools = createAgentTools(db);
+    const embed: Embedder = stubMode
+      ? hashEmbed
+      : (env as any).AI
+        ? createWorkersAIEmbedder((env as any).AI)
+        : hashEmbed;
+    const tools = createAgentTools(db, { embed, enableSemantic: true });
     const checkpointer = createD1Checkpointer(db);
     const models = stubMode
       ? createStubModels({
@@ -140,8 +146,8 @@ export const POST: APIRoute = async ({ request, cookies }) => {
         }
         if (!aborted) {
           const snapshot = await graph.getState(config as any);
-          const products = ((snapshot as any)?.values as typeof AgentState.State)?.products ?? [];
-          enqueue({ type: 'done', products });
+          const state = (snapshot as any)?.values as typeof AgentState.State;
+          enqueue({ type: 'done', products: state?.products ?? [], docs: state?.docs ?? [] });
         }
       } catch (err) {
         console.error('agent stream failed:', err);
