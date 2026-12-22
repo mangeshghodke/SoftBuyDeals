@@ -9,10 +9,9 @@ import { expect, test } from '@playwright/test';
  * Requires CLOUDFLARE_API_TOKEN exported in the shell (the AI binding's dev
  * session needs it): export $(grep CLOUDFLARE_API_TOKEN .env.production)
  *
- * Each test sends a distinct CF-Connecting-IP so IPs never collide across
- * parallel workers or repeated test runs. Rate limiting (per-IP daily quota,
- * per-session throttle/cooldown, global Groq budget) is temporarily removed
- * for testing, so IP identity only matters for thread isolation here.
+ * Each test sends a distinct CF-Connecting-IP so the per-IP daily quota state
+ * never leaks between tests (Cloudflare sets this header in production; it is
+ * the endpoint's client-identity source).
  */
 
 let ipCounter = 100;
@@ -108,29 +107,31 @@ test('an empty message is rejected 400', async ({ request }) => {
   expect(status).toBe(400);
 });
 
-test('the 11th message in a minute from one thread goes through (rate limiting temporarily removed)', async ({ request }) => {
-  // Rate limiting is temporarily removed for testing, so repeated messages
-  // from one thread are not throttled. Re-add the 429 assertion when rate
-  // limiting is restored before production launch.
+test('the 11th message in a minute from one thread is throttled 429', async ({ request }) => {
   const ip = nextIp();
   const cookie = await bootstrapCookie(request, ip); // message 1
 
+  let lastStatus = 0;
   for (let i = 0; i < 10; i++) {
-    // messages 2..11, all should succeed
+    // messages 2..11
     const { status } = await postAgent(request, ip, { message: 'hi' }, cookie);
-    expect(status).toBe(200);
+    lastStatus = status;
   }
+  expect(lastStatus).toBe(429);
 });
 
-test('a cookie-less client is not blocked (per-IP quota temporarily removed)', async ({ request }) => {
-  // Rate limiting is temporarily removed for testing, so a cookie-less client
-  // gets a fresh thread per request and is not blocked by a daily cap. Re-add
-  // the 429 assertion when rate limiting is restored before production launch.
+test('a cookie-less client is blocked after the per-IP daily quota', async ({ request }) => {
+  // A client that omits its cookie gets a fresh thread each request, thread
+  // throttles alone can't stop it draining the shared Groq budget. The daily
+  // per-IP cap (25) can.
   const ip = nextIp();
-  for (let i = 0; i < 5; i++) {
+  let lastStatus = 0;
+  for (let i = 0; i < 26; i++) {
     const { status } = await postAgent(request, ip, { message: 'hi' });
-    expect(status).toBe(200);
+    lastStatus = status;
+    if (status === 429) break;
   }
+  expect(lastStatus).toBe(429);
 });
 
 test('GET history returns properly-roled messages without tool internals', async ({ request }) => {
