@@ -84,9 +84,18 @@ export function CAPTURE_SCRIPT(tag: string = ASSOCIATES_TAG): string {
     var allImages = [];
     var seen = {};
     function toHiRes(url) {
-      // Normalise CDN host so the same image from m.media-amazon.com and
-      // images-na.ssl-images-amazon.com resolves to one URL.
-      url = url.replace(/^https?:\\/\\/[^\\/]+/, 'https://m.media-amazon.com');
+      url = (url || '').replace(/\\s/gi, '');
+      if (!url || url.indexOf('data:') === 0) return url;
+      // Strip any Amazon path prefix before /images/I/ (Amazon wraps images
+      // with measurement/tracking paths like images/W/BW_MEDIAX_AVIF_.../).
+      // Reconstruct a clean canonical URL: https://m.media-amazon.com/images/I/{id}{suffix}
+      var m = url.match(/\\/images\\/I\\/([^\\?#]*)/);
+      if (m) {
+        url = 'https://m.media-amazon.com/images/I/' + m[1];
+      } else {
+        // Fallback: normalise host only.
+        url = url.replace(/^https?:\\/\\/[^\\/]+/, 'https://m.media-amazon.com');
+      }
       // Normalise any Amazon size suffix to full size.
       return url.replace(/\\._[^.]*\\.(jpg|png|webp)$/i, '._AC_UF1000,1000_QL80_.$1');
     }
