@@ -1,43 +1,26 @@
-// JS injected into Amazon.in via a bookmarklet from the admin capture page.
-// Reads the already-rendered product page DOM and posts the result back to
-// the admin capture page through window.opener.postMessage.
+// Bookmarklet injected on Amazon.in product pages from the admin capture page.
+// Extracts product data from the rendered DOM and copies it to the clipboard
+// as JSON. The admin then pastes it into the capture page, which sends it
+// back to the Add Product form via same-origin window.opener.postMessage.
+//
+// Amazon.in sends Cross-Origin-Opener-Policy headers, so window.opener from
+// Amazon back to softbuydeals.in is blocked. Clipboard is the reliable bridge.
 // Selectors verified against live amazon.in (Aug 2026) for BOTH layouts:
 //   mobile (atfRedesignV2): #title, #main-image[data-a-hires],
 //     .carousel-alt-img[data-a-hires], .priceToPay, .apex-basisprice-value,
 //     #averageCustomerReviews_feature_div .a-icon-alt
 //   desktop (legacy ids kept): #productTitle, #landingImage[data-old-hires],
 //     #altImages img[data-a-hires], #corePrice_feature_div, #acrPopover
-// The script polls until product content appears (up to ~5s) so Capture also
-// works right after a page reload. Keep selectors here in one place.
 
 export const ASSOCIATES_TAG = 'softbuydeal0e-21';
-export const ORIGIN = 'https://softbuydeals.in';
 
-export function CAPTURE_SCRIPT(tag: string = ASSOCIATES_TAG, origin: string = ORIGIN): string {
+export function CAPTURE_SCRIPT(tag: string = ASSOCIATES_TAG): string {
   return `(function () {
   var TAG = '${tag}';
-  var TARGET_ORIGIN = '${origin}';
   var posted = false;
-  function post(payload) {
-    if (posted) return;
-    posted = true;
-    try {
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(payload, TARGET_ORIGIN);
-      } else {
-        try {
-          sessionStorage.setItem('sbd_captured_product', JSON.stringify(payload));
-        } catch (e) {}
-      }
-    } catch (e) {
-      try {
-        if (window.opener && !window.opener.closed) {
-          window.opener.postMessage({ error: String(e && e.message || e) }, TARGET_ORIGIN);
-        }
-      } catch (e2) {}
-    }
+  function show(msg) {
+    try { alert(msg); } catch (e) {}
   }
-
   function q(sel) {
     try { return document.querySelector(sel); } catch (e) { return null; }
   }
@@ -256,22 +239,15 @@ export function CAPTURE_SCRIPT(tag: string = ASSOCIATES_TAG, origin: string = OR
       ? 'https://www.amazon.in/dp/' + asin
       : (rawUrl || '').split('?')[0];
     if (frequentReturn) {
-      post({
-        error: 'Frequently returned item - Amazon has disabled the affiliate Get Link for this product. Consider linking to a similar product with a lower return rate.',
-        frequentlyReturned: true,
-        debug: { docTitle: (document.title || '').slice(0, 120) }
-      });
+      show('Capture blocked: Frequently returned item - Amazon has disabled the affiliate Get Link for this product.');
       return;
     }
     if (excludedMsg) {
-      post({
-        error: 'This product is excluded from the Amazon Associates Program. Please link to a related product or category instead.',
-        excluded: true,
-        debug: {
-          docTitle: (document.title || '').slice(0, 120),
-          excludedText: excludedMsg
-        }
-      });
+      show('Capture blocked: This product is excluded from the Amazon Associates Program. Please link to a related product or category instead.');
+      return;
+    }
+    if (empty) {
+      show('Nothing to capture - this page does not look like an Amazon.in product page.');
       return;
     }
 
@@ -299,7 +275,21 @@ export function CAPTURE_SCRIPT(tag: string = ASSOCIATES_TAG, origin: string = OR
         isRobotCheck: /Robot Check|Enter the characters|Type the characters/i.test(document.title + ' ' + document.body.innerText)
       }
     };
-    post(payload);
+
+    var json = JSON.stringify(payload);
+    try {
+      navigator.clipboard.writeText(json).then(function () {
+        show('Product captured to clipboard!\\n\\n' +
+          'Title: ' + (title || '(none)') + '\\n' +
+          'Price: ' + (price || '(none)') + '\\n' +
+          'ASIN: ' + (asin || '(none)') + '\\n\\n' +
+          'Now switch to the SoftBuyDeals Capture tab and paste the data.');
+      }, function (err) {
+        show('Clipboard access failed. Here is your captured data - copy it manually:\\n\\n' + json);
+      });
+    } catch (e) {
+      show('Clipboard access failed. Here is your captured data - copy it manually:\\n\\n' + json);
+    }
   }
 
   var attempts = 0;
