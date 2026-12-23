@@ -105,11 +105,23 @@ const error = Astro.url.searchParams.get('error');
           </div>
 
           <div class="md:col-span-2">
-            <label for="amazonUrl" class="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">Amazon Product URL</label>
-            <input id="amazonUrl" name="amazonUrl" type="url"
-              class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              placeholder="https://www.amazon.in/dp/..."
-            />
+            <div class="flex gap-3 items-end">
+              <div class="flex-1">
+                <label for="amazonUrl" class="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">Amazon Product URL</label>
+                <input id="amazonUrl" name="amazonUrl" type="url"
+                  class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  placeholder="https://www.amazon.in/dp/..."
+                />
+              </div>
+              <button
+                type="button"
+                id="capture-from-amazon"
+                class="px-5 py-3.5 bg-primary-600 dark:bg-primary-500 text-white rounded-xl text-sm font-medium hover:bg-primary-700 dark:hover:bg-primary-600 transition-colors flex items-center gap-2"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                Capture from Amazon
+              </button>
+            </div>
           </div>
 
           <div class="md:col-span-2">
@@ -125,7 +137,7 @@ const error = Astro.url.searchParams.get('error');
             <div class="flex gap-3 items-start">
               <textarea id="description" name="description" rows="4"
                 class="flex-1 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white resize-none"
-                placeholder="A compelling description of the product — features, benefits, what makes it great..."
+                placeholder="A compelling description of the product - features, benefits, what makes it great..."
               ></textarea>
               <button type="button" id="generate-description" class="shrink-0 px-4 py-3 bg-accent-100 dark:bg-accent-900/30 text-accent-700 dark:text-accent-300 rounded-xl text-sm font-medium hover:bg-accent-200 dark:hover:bg-accent-900/50 transition-colors">
                 Generate
@@ -138,7 +150,7 @@ const error = Astro.url.searchParams.get('error');
             <div class="flex gap-3 items-start">
               <textarea id="review" name="review" rows="3"
                 class="flex-1 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white resize-none"
-                placeholder="Why we recommend this product — share your genuine opinion, what makes it worth buying, who it's for..."
+                placeholder="Why we recommend this product - share your genuine opinion, what makes it worth buying, who it's for..."
               ></textarea>
               <button type="button" id="generate-review" class="shrink-0 px-4 py-3 bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 rounded-xl text-sm font-medium hover:bg-primary-200 dark:hover:bg-primary-900/50 transition-colors">
                 Generate
@@ -244,5 +256,71 @@ const error = Astro.url.searchParams.get('error');
         btn.textContent = 'Generate';
       }
     });
+
+    // --- Capture from Amazon integration ---
+    var captureBtn = document.getElementById('capture-from-amazon');
+    var captureWin = null;
+
+    if (captureBtn) {
+      captureBtn.addEventListener('click', function () {
+        captureWin = window.open('/admin/capture/', '_blank', 'width=900,height=700');
+        if (!captureWin) {
+          alert('Popup blocked - please allow popups for this site, then try again.');
+        }
+      });
+    }
+
+    // Listen for captured product data from the capture page
+    window.addEventListener('message', function (event) {
+      if (event.origin !== 'https://softbuydeals.in') return;
+      if (event.data?.kind !== 'sbd_captured') return;
+      var data = event.data.data || {};
+      if (!data.title && !data.amazonUrl) return;
+
+      // Populate form fields
+      if (data.title) document.getElementById('title').value = data.title;
+      if (data.price) document.getElementById('price').value = data.price;
+      if (data.originalPrice) document.getElementById('originalPrice').value = data.originalPrice;
+      if (data.coupon) document.getElementById('coupon').value = data.coupon;
+      if (data.rating) document.getElementById('rating').value = data.rating;
+      if (data.category) document.getElementById('category').value = data.category;
+      if (data.imageUrl) document.getElementById('imageUrl').value = data.imageUrl;
+      if (data.imageUrl2) document.getElementById('imageUrl2').value = data.imageUrl2;
+      if (data.imageUrl3) document.getElementById('imageUrl3').value = data.imageUrl3;
+      if (data.amazonUrl) document.getElementById('amazonUrl').value = data.amazonUrl;
+      if (data.affiliateUrl) document.getElementById('affiliateUrl').value = data.affiliateUrl;
+
+      // Trigger image preview
+      var imgPreview = document.getElementById('image-preview');
+      var previewImg = document.getElementById('preview-img');
+      if (data.imageUrl) {
+        imgPreview.classList.remove('hidden');
+        previewImg.src = data.imageUrl;
+      }
+
+      // Trigger price normalization (add ₹ prefix)
+      ['price', 'originalPrice'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el && el.value && !el.value.startsWith('₹')) {
+          el.value = '₹' + el.value;
+        }
+      });
+
+      // Optionally generate AI description + review
+      if (event.data.generateAI) {
+        var title = document.getElementById('title').value.trim();
+        var category = document.getElementById('category').value.trim();
+        if (title) {
+          var genBtn = document.getElementById('generate-description');
+          if (genBtn && !genBtn.disabled) genBtn.click();
+          var genReview = document.getElementById('generate-review');
+          if (genReview && !genReview.disabled) {
+            setTimeout(function () { genReview.click(); }, 1200);
+          }
+        }
+      }
+
+      alert('Product details captured from Amazon.in and filled into the form. Review the fields, then save.');
+    }, false);
   });
 </script>

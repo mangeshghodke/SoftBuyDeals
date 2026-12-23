@@ -1,0 +1,264 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Button from '../../components/Button.astro';
+import { env } from 'cloudflare:workers';
+import { buildBookmarklet } from '../../lib/capture/bookmarklet';
+import { getCsrfToken } from '../../lib/session';
+
+const secret = env.SESSION_SECRET as string;
+const sessionToken = Astro.cookies.get('session')?.value || '';
+const csrfToken = sessionToken ? getCsrfToken(sessionToken, secret) : '';
+
+const bookmarkletUrl = buildBookmarklet();
+const isAdmin = Astro.url.pathname.startsWith('/admin/');
+
+if (!sessionToken) {
+  return Astro.redirect('/admin/login/?return=/admin/capture/');
+}
+---
+
+<BaseLayout title="Capture Product from Amazon" robots="noindex, nofollow">
+  <section class="py-8 md:py-12">
+    <div class="container mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl">
+      <div class="mb-8">
+        <a href="/admin/products/add/" class="text-sm text-primary-600 dark:text-primary-400 hover:underline mb-2 inline-block">&larr; Back to Add Product</a>
+        <h1 class="font-heading text-3xl font-bold text-slate-900 dark:text-white">Capture from Amazon.in</h1>
+        <p class="text-slate-500 dark:text-slate-400 mt-1">
+          Open Amazon.in, go to a product page, then run the capture bookmarklet to pull product details into this form.
+        </p>
+      </div>
+
+      {csrfToken ? (
+      <form method="POST" action="/api/products/" class="glass-panel rounded-2xl p-6 sm:p-8 space-y-6 mb-8">
+        <input type="hidden" name="_csrf" value={csrfToken} />
+        <input type="hidden" name="title" id="capture-title" />
+        <input type="hidden" name="price" id="capture-price" />
+        <input type="hidden" name="originalPrice" id="capture-originalPrice" />
+        <input type="hidden" name="coupon" id="capture-coupon" />
+        <input type="hidden" name="rating" id="capture-rating" />
+        <input type="hidden" name="category" id="capture-category" />
+        <input type="hidden" name="imageUrl" id="capture-imageUrl" />
+        <input type="hidden" name="imageUrl2" id="capture-imageUrl2" />
+        <input type="hidden" name="imageUrl3" id="capture-imageUrl3" />
+        <input type="hidden" name="amazonUrl" id="capture-amazonUrl" />
+        <input type="hidden" name="affiliateUrl" id="capture-affiliateUrl" />
+
+        <div class="mb-8">
+          <h2 class="text-lg font-semibold text-slate-900 dark:text-white mb-3">Step 1 - Open Amazon.in</h2>
+          <p class="text-sm text-slate-500 dark:text-slate-400 mb-3">
+            Opens amazon.in in a new tab. Navigate to any product page.
+          </p>
+          <button
+            type="button"
+            id="open-amazon"
+            class="flex items-center gap-2 px-5 py-2.5 bg-primary-600 dark:bg-primary-500 text-white rounded-xl text-sm font-medium hover:bg-primary-700 dark:hover:bg-primary-600 transition-colors"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v3a2 2 0 0 1 1 1.73l2 3.46a2 2 0 0 1 .3 1.32v.26l.04.02.02.02.01.01.01.01.02.02v.49l.01.01.02.02.02.02.03.03.01.01.02.02.01.01.02.02.02.02v.49l.02.02.03.03.02.02.01.01.01.01.02.02h.01l.02.02.03.03.02.02.01.01.01.01.02.02h.01l.02.02.03.03.02.02a2 2 0 0 1 .62 1.06l2 3.46A2 2 0 0 1 17 18h6a2 2 0 0 1 2-2V13a2 2 0 0 1-2-2z"/><path d="M7 15.34l2 3.46a2 2 0 0 0 .3 1.32v.26l.04.02.02.02.01.01.01.01.02.02v.49l.01.01.02.02.02.02.03.03.01.01.02.02.01.01.02.02.02.02v.49l.02.02.03.03.02.02.01.01.01.01.02.02h.01l.02.02.03.03.02.02.01.01.01.01.02.02h.01l.02.02.03.03.02.02.01.01.01.01.02.02h.01l.02.02.03.03.02.02a2 2 0 0 0 .62 1.06l2 3.46A2 2 0 0 0 9 18h6a2 2 0 0 0 2-2V13a2 2 0 0 0-2-2z"/><path d="M14 19.34l2 3.46a2 2 0 0 0 .3 1.32v.26l.04.02.02.02.01.01.01.01.02.02v.49l.01.01.02.02.02.02.03.03.01.01.02.02.01.01.02.02.02.02v.49l.02.02.03.03.02.02.01.01.01.01.02.02h.01l.02.02.03.03.02.02a2 2 0 0 0 .62 1.06l2 3.46A2 2 0 0 0 19 18h6a2 2 0 0 0 2-2V13a2 2 0 0 0-2-2z"/></svg>
+            Open Amazon.in
+          </button>
+          <p class="text-xs text-slate-400 dark:text-slate-500 mt-2">
+            Amazon blocks embedding, so it opens in a separate tab. Keep this tab open.
+          </p>
+        </div>
+
+        <div class="mb-8">
+          <h2 class="text-lg font-semibold text-slate-900 dark:text-white mb-3">Step 2 - Install the Capture Bookmarklet</h2>
+          <p class="text-sm text-slate-500 dark:text-slate-400 mb-3">
+            Drag this link to your browser's bookmarks bar. Once installed, click it on any Amazon.in product page to capture the details.
+          </p>
+          <div class="flex gap-3 items-start">
+            <a
+              href={bookmarkletUrl}
+              class="px-5 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white rounded-xl text-sm font-medium hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors flex items-center gap-2"
+              title="Drag to bookmarks bar"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              🔖 Capture for SoftBuyDeals
+            </a>
+            <button
+              type="button"
+              id="copy-bookmarklet"
+              class="px-5 py-2.5 bg-accent-100 dark:bg-accent-900/30 text-accent-700 dark:text-accent-300 rounded-xl text-sm font-medium hover:bg-accent-200 dark:hover:bg-accent-900/50 transition-colors"
+            >
+              Copy
+            </button>
+          </div>
+          <p class="text-xs text-slate-400 dark:text-slate-500 mt-2">
+            Bookmarklet URL: <code class="text-xs text-slate-500 dark:text-slate-400 break-all">{bookmarkletUrl.slice(0, 80)}…</code>
+          </p>
+        </div>
+
+        <div class="mb-8">
+          <h2 class="text-lg font-semibold text-slate-900 dark:text-white mb-3">Step 3 - Capture the Product</h2>
+          <p class="text-sm text-slate-500 dark:text-slate-400 mb-3">
+            On the Amazon.in product page, click the <strong>Capture for SoftBuyDeals</strong> bookmarklet. The captured details will appear below.
+          </p>
+          <div id="capture-status" class="rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900/50 p-4 hidden">
+            <div class="flex items-start gap-3">
+              <div class="w-10 h-10 rounded-xl bg-primary-100 dark:bg-primary-900/30 flex-shrink-0 flex items-center justify-center">
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <div class="flex-1">
+                <h3 class="text-sm font-semibold text-slate-900 dark:text-white" id="capture-title-display">Product captured</h3>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1" id="capture-source">Source: Amazon.in</p>
+              </div>
+            </div>
+            <div class="mt-4 space-y-3" id="capture-fields">
+              <!-- populated by JS -->
+            </div>
+            <div class="mt-5 flex items-center gap-3">
+              <label class="text-sm text-slate-500 dark:text-slate-400">Also generate AI description &amp; review:</label>
+              <input type="checkbox" id="gen-ai" class="rounded border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 text-primary-600 focus:ring-primary-500" checked />
+            </div>
+            <div class="mt-4">
+              <button
+                type="button"
+                id="send-to-form"
+                class="w-full px-5 py-2.5 bg-primary-600 dark:bg-primary-500 text-white rounded-xl text-sm font-medium hover:bg-primary-700 dark:hover:bg-primary-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                📝 Send Captured Data to Add Product Form
+              </button>
+            </div>
+          </div>
+          <div id="capture-error" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 hidden"></div>
+        </div>
+      </form>
+      ) : (
+      <div class="rounded-xl border border-red-200 bg-red-50 px-6 py-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+        CSRF token unavailable. Please log in again.
+      </div>
+      )}
+    </div>
+  </section>
+</BaseLayout>
+
+<script>
+  (function () {
+    var TARGET_ORIGIN = 'https://softbuydeals.in';
+    var captureStatus = document.getElementById('capture-status');
+    var captureError = document.getElementById('capture-error');
+    var sendToForm = document.getElementById('send-to-form');
+    var openAmazonBtn = document.getElementById('open-amazon');
+    var copyBtn = document.getElementById('copy-bookmarklet');
+    var genAi = document.getElementById('gen-ai');
+
+    var captured = null;
+
+    function showStatus() {
+      captureStatus.classList.remove('hidden');
+      captureError.classList.add('hidden');
+      sendToForm.disabled = false;
+    }
+
+    function showError(msg) {
+      captureError.textContent = msg;
+      captureError.classList.remove('hidden');
+      captureStatus.classList.add('hidden');
+      sendToForm.disabled = true;
+    }
+
+    function populateFields(data) {
+      captured = data;
+      var fields = document.getElementById('capture-fields');
+      var html = '';
+      if (data.title) html += '<div><span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Title</span><div class="text-sm text-slate-900 dark:text-white truncate" title="' + String(data.title).replace(/"/g, '&quot;') + '">' + String(data.title) + '</div></div>';
+      if (data.price) html += '<div><span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Price</span><div class="text-sm text-slate-900 dark:text-white">' + String(data.price) + '</div></div>';
+      if (data.originalPrice) html += '<div><span class="text-xs font-semibold text-slate-500 dark:text-slate-400">MRP</span><div class="text-sm text-slate-900 dark:text-white">' + String(data.originalPrice) + '</div></div>';
+      if (data.rating) html += '<div><span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Rating</span><div class="text-sm text-slate-900 dark:text-white">' + String(data.rating) + ' / 5</div></div>';
+      if (data.category) html += '<div><span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Category</span><div class="text-sm text-slate-900 dark:text-white">' + String(data.category) + '</div></div>';
+      if (data.coupon) html += '<div><span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Coupon</span><div class="text-sm text-slate-900 dark:text-white">' + String(data.coupon) + '</div></div>';
+      if (data.amazonUrl) html += '<div><span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Amazon URL</span><div class="text-xs text-primary-600 dark:text-primary-400 break-all truncate" title="' + String(data.amazonUrl).replace(/"/g, '&quot;') + '">' + String(data.amazonUrl) + '</div></div>';
+      if (data.affiliateUrl) html += '<div><span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Affiliate URL</span><div class="text-xs text-primary-600 dark:text-primary-400 break-all truncate" title="' + String(data.affiliateUrl).replace(/"/g, '&quot;') + '">' + String(data.affiliateUrl) + '</div></div>';
+      if (data.imageUrl) html += '<div><span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Main Image</span><img src="' + String(data.imageUrl) + '" class="mt-1 h-16 rounded-xl object-cover border border-slate-200 dark:border-slate-700" alt="Preview" /></div>';
+      fields.innerHTML = html;
+      showStatus();
+    }
+
+    // Listen for captured data from Amazon.in (posted via window.opener from the bookmarklet)
+    window.addEventListener('message', function (event) {
+      if (event.origin !== TARGET_ORIGIN) return;
+      var data = event.data;
+      if (data.error) {
+        showError(data.error);
+        return;
+      }
+      if (data.empty) {
+        showError('Nothing to capture - this page does not look like an Amazon.in product page.');
+        return;
+      }
+      if (data.title || data.price || data.amazonUrl) {
+        populateFields(data);
+      }
+    }, false);
+
+    // Also check sessionStorage fallback (if opener was unavailable)
+    try {
+      var stored = sessionStorage.getItem('sbd_captured_product');
+      if (stored) {
+        var data = JSON.parse(stored);
+        sessionStorage.removeItem('sbd_captured_product');
+        populateFields(data);
+      }
+    } catch (e) {}
+
+    // Open Amazon.in in a new tab (same opener relationship so bookmarklet can postMessage back)
+    if (openAmazonBtn) {
+      openAmazonBtn.addEventListener('click', function () {
+        var win = window.open('https://www.amazon.in/', '_blank');
+        if (!win) {
+          alert('Popup blocked - please allow popups for this site, then try again.');
+        }
+      });
+    }
+
+    // Copy bookmarklet URL to clipboard
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        var url = 'javascript:(function(){' + document.querySelector('a[href^="javascript:"]').href.slice('javascript:'.length) + '})();';
+        navigator.clipboard.writeText(url).then(function () {
+          var old = copyBtn.textContent;
+          copyBtn.textContent = 'Copied!';
+          setTimeout(function () { copyBtn.textContent = old; }, 1500);
+        });
+      });
+    }
+
+    // Send captured data to the Add Product page (this window's opener)
+    if (sendToForm) {
+      sendToForm.addEventListener('click', function () {
+        if (!captured) return;
+        var opener = window.opener;
+        if (!opener || opener.closed) {
+          alert('The Add Product page is no longer open. Please reopen it and try again.');
+          return;
+        }
+        // Fill hidden form fields
+        var map = {
+          'capture-title': captured.title || '',
+          'capture-price': captured.price || '',
+          'capture-originalPrice': captured.originalPrice || '',
+          'capture-coupon': captured.coupon || '',
+          'capture-rating': captured.rating || '',
+          'capture-category': captured.category || '',
+          'capture-imageUrl': captured.imageUrl || '',
+          'capture-imageUrl2': captured.imageUrl2 || '',
+          'capture-imageUrl3': captured.imageUrl3 || '',
+          'capture-amazonUrl': captured.amazonUrl || '',
+          'capture-affiliateUrl': captured.affiliateUrl || '',
+        };
+        Object.keys(map).forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) el.value = map[id];
+        });
+        // Notify the opener (Add Product page) that capture data is ready
+        opener.postMessage({ kind: 'sbd_captured', data: captured, generateAI: genAi.checked }, TARGET_ORIGIN);
+        // Submit the form to go to Add Product with pre-filled values
+        var form = document.querySelector('form');
+        if (form) form.submit();
+      });
+    }
+
+    // AI generate: if checked, also call generate endpoints after form fills
+    // (handled on the Add Product page side via its own scripts)
+  })();
+</script>
