@@ -84,15 +84,11 @@ export function CAPTURE_SCRIPT(tag: string = ASSOCIATES_TAG): string {
     var allImages = [];
     var seen = {};
     function toHiRes(url) {
+      // Normalise CDN host so the same image from m.media-amazon.com and
+      // images-na.ssl-images-amazon.com resolves to one URL.
+      url = url.replace(/^https?:\\/\\/[^\\/]+/, 'https://m.media-amazon.com');
+      // Normalise any Amazon size suffix to full size.
       return url.replace(/\\._[^.]*\\.(jpg|png|webp)$/i, '._AC_UF1000,1000_QL80_.$1');
-    }
-    function imgId(url) {
-      var m = url.match(/\\/images\\/I\\/([^./_]+)/i);
-      return m ? m[1].replace(/%2b/gi, '+') : '';
-    }
-    function baseKey(url) {
-      var id = imgId(url);
-      return id ? 'id:' + id : url;
     }
     function pickSrc(el) {
       var attrs = ['data-a-hires', 'data-a-image-source', 'data-old-hires', 'data-src', 'src'];
@@ -109,12 +105,12 @@ export function CAPTURE_SCRIPT(tag: string = ASSOCIATES_TAG): string {
       url = (url || '').replace(/\\s/gi, '');
       if (!url || url.indexOf('data:') === 0) return;
       if (isVideoUrl(url)) return;
-      var id = imgId(url);
-      if (id === '') return;
-      var key = 'id:' + id;
-      if (seen[key]) return;
-      seen[key] = true;
-      allImages.push(toHiRes(url));
+      // Normalise first so duplicate images from different CDN hosts or
+      // with different size suffixes collapse to one entry.
+      url = toHiRes(url);
+      if (seen[url]) return;
+      seen[url] = true;
+      allImages.push(url);
     }
     function colorImageUrls() {
       var out = [];
@@ -122,7 +118,7 @@ export function CAPTURE_SCRIPT(tag: string = ASSOCIATES_TAG): string {
       for (var s = 0; s < scripts.length; s++) {
         var t = scripts[s].textContent || '';
         if (t.indexOf('colorImages') === -1) continue;
-        var re = /"hiRes":"(https:\\/\\/m\\.media-amazon\\.com\\/images\\/I\\/[^"]+)"/g;
+        var re = /"hiRes":"(https:\\/\\/[^\\"]+\\/images\\/I\\/[^"]+)"/g;
         var m;
         while ((m = re.exec(t)) !== null) out.push(m[1]);
       }
