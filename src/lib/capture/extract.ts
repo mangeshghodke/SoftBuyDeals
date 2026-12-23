@@ -81,7 +81,7 @@ export function CAPTURE_SCRIPT(tag: string = ASSOCIATES_TAG): string {
     if (!ratingEl) ratingEl = q('#acrPopover');
     var rating = (txt(ratingEl).match(/[\\d.]+/) || [''])[0];
 
-    var images = [];
+    var allImages = [];
     var seen = {};
     function toHiRes(url) {
       return url.replace(/\\._[^.]*\\.(jpg|png|webp)$/i, '._AC_UF1000,1000_QL80_.$1');
@@ -105,47 +105,53 @@ export function CAPTURE_SCRIPT(tag: string = ASSOCIATES_TAG): string {
     function isVideoUrl(url) {
       return /(PKdp|PKmb|PKplay|play-button|play-icon|video)/i.test(url);
     }
-    function pushImg(url) {
+    function collectImg(url) {
       url = (url || '').replace(/\\s/gi, '');
       if (!url || url.indexOf('data:') === 0) return;
       if (isVideoUrl(url)) return;
-      if (imgId(url) === '') return;
-      var key = baseKey(url);
+      var id = imgId(url);
+      if (id === '') return;
+      var key = 'id:' + id;
       if (seen[key]) return;
       seen[key] = true;
-      images.push(toHiRes(url));
+      allImages.push(toHiRes(url));
     }
     function colorImageUrls() {
       var out = [];
       var scripts = qa('script');
-      for (var s = 0; s < scripts.length && out.length < 3; s++) {
+      for (var s = 0; s < scripts.length; s++) {
         var t = scripts[s].textContent || '';
         if (t.indexOf('colorImages') === -1) continue;
         var re = /"hiRes":"(https:\\/\\/m\\.media-amazon\\.com\\/images\\/I\\/[^"]+)"/g;
         var m;
-        while ((m = re.exec(t)) !== null && out.length < 3) out.push(m[1]);
+        while ((m = re.exec(t)) !== null) out.push(m[1]);
       }
       return out;
     }
     var main = pickAttr(['#main-image', '#landingImage'], 'data-a-hires') ||
                pickAttr(['#main-image', '#landingImage'], 'data-old-hires') ||
                pickAttr(['#main-image', '#landingImage'], 'src');
-    pushImg(main);
+    collectImg(main);
     var jsonImages = colorImageUrls();
-    for (var ji = 0; ji < jsonImages.length && images.length < 3; ji++) {
-      pushImg(jsonImages[ji]);
+    for (var ji = 0; ji < jsonImages.length; ji++) {
+      collectImg(jsonImages[ji]);
     }
-    if (images.length < 3) {
-      var altEls = qa(
-        '#altImages img, #altImages [data-a-hires], #altImages [data-a-image-source], ' +
-        '#altImages [data-old-hires], #altImages [data-src], ' +
-        '[class*="carousel-alt-img"], ' +
-        'img.a-lazy-loaded[data-src], img.product-image[data-src]'
-      );
-      for (var j = 0; j < altEls.length && images.length < 3; j++) {
-        pushImg(pickSrc(altEls[j]));
-      }
+    var altEls = qa(
+      '#altImages img, #altImages [data-a-hires], #altImages [data-a-image-source], ' +
+      '#altImages [data-old-hires], #altImages [data-src], ' +
+      '[class*="carousel-alt-img"], ' +
+      'img.a-lazy-loaded[data-src], img.product-image[data-src]'
+    );
+    for (var j = 0; j < altEls.length; j++) {
+      collectImg(pickSrc(altEls[j]));
     }
+    // Capture images at positions 1, 3, 4 (0-indexed: 0, 2, 3).
+    // Position 2 (index 1) is skipped because it is commonly a duplicate
+    // of the main image on Amazon. Videos are already dropped by collectImg.
+    var images = [];
+    if (allImages.length > 0) images.push(allImages[0]);
+    if (allImages.length > 2) images.push(allImages[2]);
+    if (allImages.length > 3) images.push(allImages[3]);
 
     var asin = '';
     var m = (window.location.href || '').match(/\\/([A-Z0-9]{10})(?:[\\/?]|$)/);
